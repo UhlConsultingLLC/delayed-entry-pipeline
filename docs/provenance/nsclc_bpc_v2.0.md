@@ -91,3 +91,36 @@ report reviewed in full before the plan lock:
 - Every eligible patient's first report has no record of whether it came back after follow-up ended, because of
   the absent column (above); the run checks each one's time at risk from the times.
 - No settings change was needed, so the plan is locked on the registered settings.
+
+## Running the analysis
+
+| Date (UTC) | Step | Pipeline version | Result |
+|---|---|---|---|
+| 2026-11-29 02:40:52 | Plan lock (`lock`), plan version 1, by the NSCLC study author | 0.4.2 (commit fa3a848) | plan.md f722779ac55879f15af669551fe2a166e69aefacd932e3f19d6a0586372e13c4; plan.yaml 5654b05555678c885f8f7a676151d80f1f504e1a73d6b2edd8c04b565f932f4d; settings.yaml ee9a64a276065e09671191026171336287f22f108f07d610e819a47441cfe412 (the registered SHA-256) |
+| 2026-11-29 02:41-03:59 | First run (`run`) | 0.4.2 | Every check and gate verdict passed, but the outputs were withdrawn unused (below) |
+| 2026-11-29 | Second run | 0.4.3 (commit a11c234) | Stopped before it finished, once the review found the other two problems (below) |
+| 2026-11-29 04:47-06:06 | Final run (`verify-lock`, then `run`) | 0.4.4 (commit d7efdcd) | Lock matches; every check passed, with one warning (below); the safety gate passed and published 13 files to `delayed_entry_outputs\nsclc_bpc` |
+
+- **Why the first run's outputs were withdrawn.** A review of the gated outputs, before any were used or
+  published, found three ways a small count could be worked out. None was a wrong estimate:
+  - The run report printed the readiness screen's counts. The run's time-at-risk check excluded fewer than 11
+    more patients after the screen, so the screen's eligible count beside the published one would give that
+    number away by subtraction. 0.4.3 leaves the screen's counts out of the run report whenever the run
+    excludes patients after the screen. The counts stay in the work folder's readiness report and plan.
+  - Survival at fixed times was published for curves that aren't drawn. With the group's size, a point on a
+    curve can pin a small number of deaths or of patients not yet entered. 0.4.4 shows these points only
+    on the primary analysis's published curves. None is published here, so 203 estimates are left blank;
+    medians, RMST and the contrasts stay.
+  - The All patients estimates were published in the analyses that hide a group's size (S2, SA1, SA7). With
+    the other groups' estimates, they could give that size away. 0.4.4 leaves them out (18 estimates).
+- The withdrawn outputs are kept in the work folder (`withdrawn_first_run_outputs_2026-11-29`) and never leave
+  it.
+- **The final run against the first.** Every other published table, the figure and every check's verdict are
+  the same as the first run's. The only changes are the newly blank rows and the report's added notes and gate
+  lines. Checked file by file, and row by row in estimates.csv and bias.csv.
+- **The one warning:** at 3 years, ALK fusion's corrected risk set has fewer than 20 patients (the stability
+  rule's size), so its RMST is read with that in mind. ALK fusion (29 patients) is described in every analysis,
+  not compared, as the smallest-group rule says.
+- **No deviation from the registered settings or the locked plan.** The 0.4.3 and 0.4.4 fixes change only what
+  is published, never how anything is estimated. The two reading fixes after the download (above) are disclosed
+  here and in the study's limits.
