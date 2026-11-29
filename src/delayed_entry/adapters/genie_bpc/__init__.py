@@ -79,7 +79,36 @@ def cohort_spec(cohort: str) -> dict:
     unknown = set(spec.get("pathology_results") or []) - {"msi_mmr"}
     if unknown:
         raise ValueError(f"cohort {cohort}: reading {sorted(unknown)} from pathology reports isn't written")
+    read_by_extras = {_extra_source(col) for col in (spec.get("extra_patient_fields") or {}).values()}
+    unread = [f"{t}.{c}" for t, cols in (spec.get("release_spellings") or {}).items() for c in cols
+              if (t, c) not in read_by_extras]
+    if unread:
+        raise ValueError(f"cohort {cohort}: release_spellings lists {unread}, which no extra patient field reads")
     return spec
+
+
+EXTRA_TABLES = {"c": "raw_cancer", "p": "raw_patient"}    # the aliases standard.sql gives the index cancer and patient
+
+
+def _extra_source(col: str) -> tuple[str, str]:
+    """(raw table, column) of an extra patient field written 'c.column' or 'p.column'."""
+    alias, _, column = col.partition(".")
+    return EXTRA_TABLES.get(alias, alias), column
+
+
+def extra_columns_sql(spec: dict) -> str:
+    """The extra patient fields as SQL, each value the file spells differently from its documentation
+    (release_spellings) read as the documentation spells it."""
+    spellings = spec.get("release_spellings") or {}
+    out = []
+    for name, col in (spec.get("extra_patient_fields") or {}).items():
+        table, column = _extra_source(col)
+        respell = spellings.get(table, {}).get(column) or {}
+        if respell:
+            whens = " ".join(f"WHEN trim({col}) = {raw.sql_text(a)} THEN {raw.sql_text(b)}" for a, b in respell.items())
+            col = f"CASE {whens} ELSE {col} END"
+        out.append(f",\n    {col} AS {name}")
+    return "".join(out)
 
 
 def build(con, settings: Settings, cohort: str, prof: CapabilityProfile) -> None:
@@ -88,7 +117,7 @@ def build(con, settings: Settings, cohort: str, prof: CapabilityProfile) -> None
     order = settings.read("entry.first_test_order")
     first_order = ", ".join([FIRST_ORDER_SQL[k] for k in order] + ["t.test_id ASC"])
     spec = cohort_spec(cohort)
-    extras = "".join(f",\n    {col} AS {name}" for name, col in (spec.get("extra_patient_fields") or {}).items())
+    extras = extra_columns_sql(spec)
     msi_mmr = "msi_mmr" in (spec.get("pathology_results") or [])
     regimen_types = raw.raw_files(cohort).get("raw_regimen", ("", "", {}))[2]
     regimen = "r.regimen_drugs" if "regimen_drugs" in regimen_types else "CAST(NULL AS VARCHAR)"

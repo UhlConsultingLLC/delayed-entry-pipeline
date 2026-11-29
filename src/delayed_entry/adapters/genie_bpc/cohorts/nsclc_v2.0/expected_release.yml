@@ -89,9 +89,7 @@ values:
     cpt_report_post_death:
       stops: true
       allowed: ["1", "0"]
-    cpt_report_post_last_alive:
-      stops: true
-      allowed: ["1", "0"]
+    # cpt_report_post_last_alive isn't in the released file (raw_files.yml, absent).
     sample_type:
       stops: false
       allowed:

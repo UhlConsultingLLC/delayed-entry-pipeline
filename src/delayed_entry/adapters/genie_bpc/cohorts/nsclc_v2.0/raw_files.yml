@@ -46,11 +46,15 @@ raw_report:
     dx_cpt_rep_days: DOUBLE
     dx_cpt_rep_mos: DOUBLE
     cpt_report_post_death: INTEGER
-    cpt_report_post_last_alive: INTEGER
     cpt_genie_sample_id: VARCHAR
     sample_type: VARCHAR
     cpt_seq_assay_id: VARCHAR
     cpt_seq_date: VARCHAR      # the year of sequencing, stored as text
+  # Named in the variable synopsis but not in the released file (the check after download, 2026-11-28): read
+  # as blank, so a report not after death has no record of whether it came after the last known alive date.
+  # The screen keeps such patients and counts them; the run checks their time at risk from the times.
+  absent:
+    cpt_report_post_last_alive: INTEGER
 
 raw_mutation:
   file: data_mutations_extended.txt

@@ -282,6 +282,8 @@ def columns_of(con, table: str) -> set[str]:
 def check_reading(con, clinical: Path, genomic: Path, cohort: str, show: Shower) -> tuple[list[Check], set[str]]:
     s = "C. Reading the files"
     not_utf8, unreadable, empty, missing_cols, bad_values, na_text = [], [], [], [], [], []
+    listed_absent, absent_there = [], []
+    absent = raw.absent_columns(cohort)
     readable = set()
     for table, (name, folder, types) in raw.raw_files(cohort).items():
         path = folder_of(folder, clinical, genomic) / name
@@ -302,9 +304,11 @@ def check_reading(con, clinical: Path, genomic: Path, cohort: str, show: Shower)
         if raw.scalar(con, f"SELECT count(*) FROM {t}") == 0:
             empty.append(name)
         have = columns_of(con, table)
-        absent = [c for c in types if c not in have]
-        if absent:
-            missing_cols.append(f"{name}: {', '.join(absent)}")
+        lacking = [c for c in types if c not in have]
+        if lacking:
+            missing_cols.append(f"{name}: {', '.join(lacking)}")
+        for col in absent.get(table, {}):
+            (absent_there if col in have else listed_absent).append(f"{name}: {col}")
         for col, kind in types.items():
             if col not in have:
                 continue
@@ -323,6 +327,10 @@ def check_reading(con, clinical: Path, genomic: Path, cohort: str, show: Shower)
            Check(s, "Every file can be read", FAIL if unreadable else PASS, "; ".join(unreadable)),
            Check(s, "No file is empty", FAIL if empty else PASS, ", ".join(empty)),
            Check(s, "Every column the adapter uses is there", FAIL if missing_cols else PASS, "; ".join(missing_cols)),
+           Check(s, "Columns the documentation names but the files lack are read as blank (raw_files.yml, absent)",
+                 FAIL if absent_there else (REVIEW if listed_absent else PASS),
+                 ("listed as absent, but the file has it: " + "; ".join(absent_there)) if absent_there
+                 else ("; ".join(listed_absent) if listed_absent else "none listed")),
            Check(s, "Every value converts to the type the adapter reads it as", FAIL if bad_values else PASS,
                  "; ".join(bad_values)),
            Check(s, "No column uses the text NA for a missing value", REVIEW if na_text else PASS,
@@ -377,9 +385,12 @@ def check_panels(genomic: Path, expected: dict, genes: list[str], rehearsal: boo
 
 
 # ---- E. Documented values ----
-def check_values(con, readable: set[str], expected: dict, show: Shower) -> list[Check]:
+def check_values(con, readable: set[str], expected: dict, show: Shower, spellings: dict | None = None) -> list[Check]:
+    """`spellings` ({table: {column: {as the file spells it: as the documentation does}}}, cohort.yml's
+    release_spellings) are values the adapter reads with the documentation's spelling: listed to read, not failed."""
     s = "E. Coded values"
-    blocking, review, checked = [], [], 0
+    blocking, review, respelled, checked = [], [], [], 0
+    spellings = spellings or {}
     have = {t: columns_of(con, t) for t in readable}
     for table, columns in expected["values"].items():
         if table not in readable:
@@ -388,7 +399,15 @@ def check_values(con, readable: set[str], expected: dict, show: Shower) -> list[
             if col not in have[table]:
                 continue
             checked += 1
-            allowed = ", ".join(raw.sql_text(v.strip()) for v in spec["allowed"])
+            respell = spellings.get(table, {}).get(col) or {}
+            wrong = [b for b in respell.values() if b not in spec["allowed"]]
+            if wrong:
+                raise ValueError(f"release_spellings reads {table}.{col} as {wrong}, which expected_release.yml "
+                                 "doesn't list")
+            for a, b in respell.items():
+                n = raw.scalar(con, f'SELECT count(*) FROM {text_table(table)} WHERE trim("{col}") = ?', [a])
+                respelled.append(f"{table}.{col}: {plain(a)!r} read as {plain(b)!r} {show(n)}")
+            allowed = ", ".join(raw.sql_text(v.strip()) for v in list(spec["allowed"]) + list(respell))
             rows = con.execute(f"""SELECT trim("{col}"), count(*) FROM {text_table(table)}
                                    WHERE nullif(trim("{col}"), '') IS NOT NULL AND trim("{col}") <> 'NA'
                                      AND trim("{col}") NOT IN ({allowed}) GROUP BY 1 ORDER BY 1""").fetchall()
@@ -398,6 +417,9 @@ def check_values(con, readable: set[str], expected: dict, show: Shower) -> list[
     out = [Check(s, f"Coded columns the rules read hold only documented values ({checked} columns)",
                  FAIL if blocking else PASS, " | ".join(blocking))]
     out.append(Check(s, "Descriptive columns hold only documented values", REVIEW if review else PASS, " | ".join(review)))
+    out.append(Check(s, "Values the files spell differently from the documentation are read as it spells them "
+                        "(cohort.yml, release_spellings)", REVIEW if respelled else PASS,
+                     " | ".join(respelled) if respelled else "none listed"))
     return out
 
 
@@ -801,7 +823,7 @@ def run_checks(clinical: Path, genomic: Path, work: Path, settings_path: Path, s
                        if a["run"] and a["kind"] == "subset" and "fusion_detecting_panel" in a["keep"]}
     checks += check_panels(genomic, expected, list(settings.read("genotype.coverage.required")), rehearsal,
                            labels["fusion_panels"], analysis_panels)
-    checks += check_values(scratch, readable, expected, show)
+    checks += check_values(scratch, readable, expected, show, genie_bpc.cohort_spec(cohort).get("release_spellings"))
     checks += check_labels(scratch, readable, labels, rehearsal, show)
     checks += check_transcripts(scratch, readable, labels, expected.get("transcripts") or own.get("transcripts"),
                                 rehearsal, show)

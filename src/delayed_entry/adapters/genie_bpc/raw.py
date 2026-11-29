@@ -41,6 +41,14 @@ def raw_files(cohort: str) -> dict[str, tuple[str, str, dict[str, str]]]:
     return {table: (s["file"], s["folder"], s["types"]) for table, s in spec.items()}
 
 
+def absent_columns(cohort: str) -> dict[str, dict[str, str]]:
+    """{table: {column: type}}: the columns a table's `absent` lists, which the release's documentation names but
+    its file doesn't carry. load() adds each one, blank, so the standard build reads it as "the source doesn't
+    say"."""
+    spec = yaml.safe_load((cohort_dir(cohort) / "raw_files.yml").read_text(encoding="utf-8"))
+    return {table: dict(s["absent"]) for table, s in spec.items() if s.get("absent")}
+
+
 def sql_text(s: str) -> str:
     """A string written as SQL text: wrapped in single quotes, with any quote inside doubled."""
     return "'" + s.replace("'", "''") + "'"
@@ -76,11 +84,18 @@ def load(cohort: str, clinical_dir: str | Path, genomic_dir: str | Path | None =
     folders = {"clinical": Path(clinical_dir), "genomic": Path(genomic_dir or clinical_dir)}
     con = duckdb.connect(str(database))
     read = []
+    absent = absent_columns(cohort)
     for table, (name, folder, types) in raw_files(cohort).items():
         path = folders[folder] / name
         if not path.exists():
             raise FileNotFoundError(f"{table}: no file {name} in the {folder} folder")
         con.execute(read_table_sql(table, path, types))
+        have = {r[0] for r in con.execute(f"SELECT column_name FROM (DESCRIBE {table})").fetchall()}
+        for col, kind in absent.get(table, {}).items():
+            if col in have:
+                raise ValueError(f"{table}: {name} has the column {col}, which raw_files.yml lists as absent; "
+                                 "move it back to the table's types")
+            con.execute(f'ALTER TABLE {table} ADD COLUMN "{col}" {kind}')
         read.append(path)
     con.execute(EMPTY_FUSION)
     panels = sorted(folders["genomic"].glob(PANEL_FILES))

@@ -6,6 +6,14 @@ extra_patient_fields:
   smoking_at_diagnosis: c.ca_lung_cigarette     # cigarette use at diagnosis: six levels (variable synopsis)
   race_ethnicity: p.race_ethnicity              # descriptive only
 
+# Values the released files spell differently from the data guide and variable synopsis, {raw table: {column:
+# {as the file spells it: as the documentation spells it}}}. An extra patient field reading that column gets the
+# documentation's spelling, which the settings use. Found by the check after download (2026-11-28), which
+# lists each one to read.
+release_spellings:
+  raw_cancer:
+    ca_lung_cigarette: {"Former user (quit < 1 year)": "Former user (quit <1 year)"}
+
 # Results read from the pathology reports. NSCLC reports record PD-L1, not MSI/MMR; reading PD-L1 isn't
 # written yet.
 pathology_results: []

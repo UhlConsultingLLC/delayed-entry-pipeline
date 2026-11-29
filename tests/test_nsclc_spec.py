@@ -28,6 +28,8 @@ NSCLC_SETTINGS = ROOT / "settings" / "nsclc_bpc.yaml"
 COLORECTAL = ["Colon Cancer", "Colon/Rectum Cancer", "Rectum and Rectosigmoid Cancer"]
 SMOKING = ["Never used", "Current user", "Former user (quit <1 year)", "Former user (quit >1 year)",
            "Former user (unknown time)", "Unknown"]
+# As the released file spells one of them (the check after download, 2026-11-28): the made-up files do too.
+RELEASE_SPELLING = {"Former user (quit <1 year)": "Former user (quit < 1 year)"}
 ALK_PATIENTS = ["GENIE-DFCI-S00015", "GENIE-DFCI-S00016", "GENIE-DFCI-S00076"]    # made-up stage IV, no driver
 PARTNER_ONLY = "GENIE-DFCI-S00087"      # its EML4-ALK has an EML4 row only
 ROS1_PATIENT = "GENIE-DFCI-S00104"
@@ -72,8 +74,10 @@ def nsclc_files(tmp_path_factory):
         if p.name not in ("truth.csv", "README.md"):
             shutil.copy(p, d / p.name)
     ca = read(d / "cancer_level_dataset_index.csv").drop(columns=["crc_type"])
-    ca["ca_lung_cigarette"] = [SMOKING[i % len(SMOKING)] for i in range(len(ca))]
+    ca["ca_lung_cigarette"] = [RELEASE_SPELLING.get(v, v) for v in (SMOKING[i % len(SMOKING)] for i in range(len(ca)))]
     write(ca, d / "cancer_level_dataset_index.csv")
+    cpt = read(d / "cancer_panel_test_level_dataset.csv").drop(columns=["cpt_report_post_last_alive"])
+    write(cpt, d / "cancer_panel_test_level_dataset.csv")      # the release lacks it (raw_files.yml, absent)
     path = read(d / "pathology_report_level_dataset.csv")
     path = path.drop(columns=[c for c in path.columns if c.startswith(("msi_", "mmr_"))]
                      + [f"path_ca_type{i}" for i in range(26, 46)])
@@ -131,7 +135,7 @@ def test_the_standard_tables_carry_smoking_and_no_msi_mmr(nsclc_files, nsclc):
     res = genie_bpc.read(nsclc_files, None, nsclc)
     p = res.tables.patients
     assert "smoking_at_diagnosis" in p and "tumor_location" not in p
-    assert set(p["smoking_at_diagnosis"].dropna()) <= set(SMOKING)
+    assert set(p["smoking_at_diagnosis"].dropna()) == set(SMOKING)       # the release's spelling read as documented
     assert set(res.tables.results["kind"]) == {"mutation", "fusion"}
     assert (res.tables.tests["modality"] == "ngs").all()
 
@@ -625,3 +629,81 @@ def test_an_alk_row_the_rule_excepts_is_counted_among_the_fusions_no_rule_reads(
     items = screen(outcome_blind(res.tables), nsclc, res.profile, res.source_steps).find(topic="fusions no rule reads")
     assert [i.finding for i in items] == [
         "<11 eligible patients' first test has a fusion row in ALK, which no group's rule reads (fusion texts: ALK-INTRAGENIC)"]
+
+
+# ---- What the check after download found in the release (2026-11-28), on made-up files shaped like it ----
+def test_the_panel_file_column_the_release_lacks_is_read_as_blank(nsclc_files, nsclc):
+    """cpt_report_post_last_alive is in the variable synopsis, not in the released file: it is read as blank, so a
+    report is marked after follow-up's end only when it came after death, and otherwise the source doesn't say."""
+    assert raw.absent_columns("nsclc_v2.0") == {"raw_report": {"cpt_report_post_last_alive": "INTEGER"}}
+    assert raw.absent_columns("crc_v2.0") == {}
+    con, _ = raw.load("nsclc_v2.0", nsclc_files)
+    assert con.execute("SELECT count(*) FROM raw_report WHERE cpt_report_post_last_alive IS NOT NULL").fetchone()[0] == 0
+    tests = genie_bpc.read(nsclc_files, None, nsclc).tables.tests
+    ngs = tests[tests["modality"] == "ngs"]
+    reports = read(nsclc_files / "cancer_panel_test_level_dataset.csv").set_index("cpt_genie_sample_id")
+    res = genie_bpc.read(nsclc_files, None, nsclc)
+    limited = set(res.tables.patients.loc[res.tables.patients["censored_at_age_limit"].astype(bool), "patient_id"])
+    after_death = reports.loc[ngs["test_id"], "cpt_report_post_death"].eq("1").to_numpy()
+    flag = ngs["after_follow_up_end"].astype("boolean").reset_index(drop=True)
+    assert after_death.any() and flag[after_death].fillna(False).all()
+    # Otherwise the source can't say, except against the age limit for a patient censored there.
+    unlimited = ~ngs["patient_id"].isin(limited).to_numpy() & ~after_death
+    assert unlimited.any() and flag[unlimited].isna().all()
+
+
+def test_load_stops_when_a_column_listed_as_absent_is_in_the_file(nsclc_files, tmp_path):
+    files = tmp_path / "files"
+    shutil.copytree(nsclc_files, files)
+    cpt = read(files / "cancer_panel_test_level_dataset.csv")
+    cpt["cpt_report_post_last_alive"] = "0"
+    write(cpt, files / "cancer_panel_test_level_dataset.csv")
+    with pytest.raises(ValueError, match="lists as absent"):
+        raw.load("nsclc_v2.0", files)
+    checks = {c.name: c for c in cd.run_checks(files, files, tmp_path, nsclc_settings_file(tmp_path, {}), rehearsal=True)}
+    found = checks["Columns the documentation names but the files lack are read as blank (raw_files.yml, absent)"]
+    assert found.status == cd.FAIL and found.detail.endswith("cpt_report_post_last_alive")
+
+
+def test_the_download_check_lists_the_absent_column_and_the_respelled_value_to_read(nsclc_files, tmp_path):
+    checks = {c.name: c for c in cd.run_checks(nsclc_files, nsclc_files, tmp_path, nsclc_settings_file(tmp_path, {}),
+                                               rehearsal=True)}
+    absent = checks["Columns the documentation names but the files lack are read as blank (raw_files.yml, absent)"]
+    assert absent.status == cd.REVIEW
+    assert absent.detail == "cancer_panel_test_level_dataset.csv: cpt_report_post_last_alive"
+    spelled = checks["Values the files spell differently from the documentation are read as it spells them "
+                     "(cohort.yml, release_spellings)"]
+    assert spelled.status == cd.REVIEW
+    assert spelled.detail.startswith("raw_cancer.ca_lung_cigarette: 'Former user (quit < 1 year)' read as "
+                                     "'Former user (quit <1 year)' ")
+    assert checks["Coded columns the rules read hold only documented values (14 columns)"].status == cd.PASS
+
+
+def test_a_spelling_the_cohort_spec_doesnt_list_still_stops_the_check(nsclc_files, tmp_path):
+    files = tmp_path / "files"
+    shutil.copytree(nsclc_files, files)
+    ca = read(files / "cancer_level_dataset_index.csv")
+    ca.loc[ca.index[0], "ca_lung_cigarette"] = "Former user (quit > 1 year)"        # made-up spelling
+    write(ca, files / "cancer_level_dataset_index.csv")
+    checks = {c.name: c for c in cd.run_checks(files, files, tmp_path, nsclc_settings_file(tmp_path, {}), rehearsal=True)}
+    coded = checks["Coded columns the rules read hold only documented values (14 columns)"]
+    assert coded.status == cd.FAIL and "'Former user (quit > 1 year)'" in coded.detail
+    assert "quit < 1 year" not in coded.detail
+
+
+def test_the_settings_merge_puts_the_respelled_value_with_current_smokers(nsclc_files, nsclc):
+    from delayed_entry.covariates import code_adjustment
+    p = genie_bpc.read(nsclc_files, None, nsclc).tables.patients.set_index("patient_id")
+    quit_recently = p["smoking_at_diagnosis"] == "Former user (quit <1 year)"
+    assert quit_recently.any()
+    coded = code_adjustment(p, nsclc).frame
+    assert (coded.loc[quit_recently[quit_recently].index, "smoking_at_diagnosis"] == "Current").all()
+
+
+def test_a_release_spelling_no_extra_field_reads_is_refused(tmp_path, monkeypatch):
+    (tmp_path / "cohort.yml").write_text(
+        "extra_patient_fields: {smoking_at_diagnosis: c.ca_lung_cigarette}\n"
+        "release_spellings: {raw_cancer: {ca_hist_adeno_squamous: {'a ': 'b'}}}\n", encoding="utf-8")
+    monkeypatch.setattr(genie_bpc.raw, "cohort_dir", lambda cohort: tmp_path)
+    with pytest.raises(ValueError, match="no extra patient field reads"):
+        genie_bpc.cohort_spec("made_up")
