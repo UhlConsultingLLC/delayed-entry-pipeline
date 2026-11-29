@@ -70,7 +70,7 @@ One settings file per study (YAML), validated against a schema, locked with the 
 
 Shipped with the tool:
 - **CRC settings** that reproduce the registered CRC BPC analysis exactly (the acceptance test, section 12).
-- **An NSCLC (lung) settings file** as the second example, with groups such as EGFR (exon 19 deletions, L858R), ALK fusions and KRAS G12C (since question 5, one KRAS group, with G12C as a sensitivity analysis). You draft each choice from published sources, each cited in the file, and decide it, as for the CRC study. There is no clinical review (question E, reversed 2026-11-20), stated as a limitation.
+- **An NSCLC (lung) settings file** as the second example, with groups such as EGFR (exon 19 deletions, L858R), ALK fusions and KRAS G12C (since question 5, one KRAS group, with G12C as a sensitivity analysis). The study author drafts each choice from published sources, each cited in the file, and decides it, as for the CRC study. There is no clinical review (question E, reversed 2026-11-20), stated as a limitation.
 
 Every settings file records, for each choice, who made it and the source behind it.
 
@@ -212,14 +212,14 @@ Security checks: inputs opened read-only; outputs scanned for row-level patterns
 
 ## 11. Where it lives
 
-A new package folder, `Portfolio_Projects/delayed-entry-pipeline/`, built locally. It is published as its own public repository under the UhlConsultingLLC GitHub account once phase 2's acceptance test passes (question A). Only code and made-up test data are ever published, never patient data. The CRC BPC repository isn't restructured. The new package copies what it reuses (the passes, the privacy functions, the cohort and OMOP code, `reanalyze.py`) with their tests. The CRC project's own code stays as registered.
+A new package folder, `delayed-entry-pipeline/`, built locally. It is published as its own public repository under the UhlConsultingLLC GitHub account once phase 2's acceptance test passes (question A). Only code and made-up test data are ever published, never patient data. The CRC BPC repository isn't restructured. The new package copies what it reuses (the passes, the privacy functions, the cohort and OMOP code, `reanalyze.py`) with their tests. The CRC project's own code stays as registered.
 
 ## 12. Testing
 
 - Made-up data for every adapter, rule, deviation and check, built with the CRC project's synthetic-data approach.
 - **The screen never reads outcomes:** scrambled outcomes give the same readiness report.
 - **The safety gate:** a test for each of the five protections, built from the cases the CRC project found.
-- **Acceptance test:** with the CRC settings and the GENIE BPC adapter, the pipeline reproduces the CRC project's own `outputs/` (not yet published). It runs on your machine only, against the data already there, and prints only pass or fail.
+- **Acceptance test:** with the CRC settings and the GENIE BPC adapter, the pipeline reproduces the CRC project's own `outputs/` (not yet published). It runs only on the machine that holds the CRC data, and prints only pass or fail.
   - Point estimates, counts, labels and the privacy decisions must match exactly.
   - Bootstrap intervals and robust Cox intervals match exactly only if the R parts are kept (section 8, question B). Otherwise they are checked for closeness, within what resampling noise allows.
 
@@ -230,17 +230,17 @@ A new package folder, `Portfolio_Projects/delayed-entry-pipeline/`, built locall
 2. **Settings, run, gate and report.** The cancer settings layer with the CRC file, the run (reusing the passes), the safety gate and the run report.
    *Done when:* the acceptance test passes, as section 12 defines it for the language chosen.
 3. **A second cancer and a second holder.** NSCLC settings on GENIE BPC NSCLC v2.0-public, and the OMOP adapter on made-up OMOP data.
-   - Access: you request NSCLC access on Synapse while phases 1 and 2 are built (question D).
-   - The NSCLC settings are drafted, decided by the study author and locked before any NSCLC file is downloaded, the same order the CRC project used.
+   - Access: the study author requests NSCLC access on Synapse while phases 1 and 2 are built (question D).
+   - The NSCLC settings are drafted, decided by the study author and locked before any NSCLC clinical or genomic file is downloaded, the same order the CRC project used.
 
    *Done when:* both run end to end and their screens report correctly.
 4. **More formats, a command line and the guided setup.** SAS, Stata and SPSS; MAF and VCF; a command-line interface; the guided setup (questionnaire and spreadsheet form, section 4); documentation.
 
 ## 14. Settled questions (2026-11-13)
 
-- **A. Name and home:** "delayed-entry-pipeline". Built locally in `Portfolio_Projects/`; published as a public repository under the UhlConsultingLLC GitHub account once phase 2's acceptance test passes.
+- **A. Name and home:** "delayed-entry-pipeline". Built locally; published as a public repository under the UhlConsultingLLC GitHub account once phase 2's acceptance test passes.
 - **B. Language:** Python + R. R fits the Cox models with robust standard errors and draws the bootstrap resamples, so the CRC numbers reproduce exactly (section 8).
 - **C. Second cancer:** lung, GENIE BPC NSCLC v2.0-public. It has well-defined driver groups with matching drugs, and its ALK fusions test the non-mutation result types.
-- **D. Data access:** you request NSCLC access on Synapse now, in parallel with phases 1 and 2. Downloading waits until the NSCLC settings are locked. Requesting access is yours to do; it can't be done for you.
-- **E. Clinical review:** you draft the lung settings from published sources, each choice cited. A lung oncologist reviews them before locking, and the settings file records who made each choice and its source.
-  **Reversed 2026-11-20:** there is no clinical review. The study author decides each choice from the cited sources, as the CRC study's author did; the settings file records the study author as having made each choice, with its source; and the lack of clinical review is stated as a limitation. An ALK sensitivity analysis (SA12) is added to the NSCLC plan before any download: the reference group kept only where the entry test's panel can detect ALK fusions, since in 2014-2017 ALK fusions were often found by FISH or IHC rather than DNA panels, and a DNA panel detects them only if it tiles ALK's introns. (2026-11-23: question 6 was decided as option A, so only patients whose first panel detects ALK fusions are assignable; SA12 would then repeat the primary analysis and is switched off for NSCLC, while the rule stays for other studies.)
+- **D. Data access:** the study author requests NSCLC access on Synapse now, in parallel with phases 1 and 2. Downloading the clinical and genomic files waits until the NSCLC settings are locked.
+- **E. Clinical review:** the study author drafts the lung settings from published sources, each choice cited. A lung oncologist reviews them before locking, and the settings file records who made each choice and its source.
+  **Reversed 2026-11-20:** there is no clinical review. The study author decides each choice from the cited sources, as the CRC study's author did; the settings file records the study author as having made each choice, with its source; and the lack of clinical review is stated as a limitation. An ALK sensitivity analysis (SA12) is added to the NSCLC plan before any clinical or genomic file is downloaded: the reference group kept only where the entry test's panel can detect ALK fusions, since in 2014-2017 ALK fusions were often found by FISH or IHC rather than DNA panels, and a DNA panel detects them only if it tiles ALK's introns. (2026-11-23: question 6 was decided as option A, so only patients whose first panel detects ALK fusions are assignable; SA12 would then repeat the primary analysis and is switched off for NSCLC, while the rule stays for other studies.)

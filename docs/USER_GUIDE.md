@@ -516,8 +516,7 @@ name differences of wording or of what the general pipeline can describe; the sc
 ## Part 6. On this machine
 
 Notes for one machine (its folders, its R library, where its data and its locked plans live) go in
-`docs/local/`, which git leaves out, so they are never published. The machine this pipeline was built
-on keeps its notes there.
+`docs/local/`, which git leaves out, so they are never published.
 
 ---
 
