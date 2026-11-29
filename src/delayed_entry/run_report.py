@@ -2,7 +2,8 @@
 
 It holds the inputs and their checksums, the attribution the source's terms require (when its capability profile
 gives one), the capability profile, the readiness screen's three lists from the
-locked plan, the plan's hash, each check with its verdict (the lock, the checks that needed outcomes, the R steps,
+locked plan, the plan files' hashes (plan.md's and plan.yaml's only when the screen's counts are shown: those files
+hold them, and their hash would let someone check guesses), each check with its verdict (the lock, the checks that needed outcomes, the R steps,
 the safety gate), and a plain summary of the results with their labels. It is built from the published tables
 only, after the gate, so it can't hold a number the tables don't. The one exception is the readiness screen's
 lists, whose counts are over the screen's cohort: when the checks that need outcomes excluded patients after the
@@ -18,6 +19,8 @@ import pandas as pd
 
 ALL = "All patients"
 COUNT_NOT_SHOWN = "[count not shown]"
+PLAN_FILES_NOT_SHOWN = ("kept with the lock in the work folder, not shown here: they hold the readiness screen's "
+                        "counts, which this run doesn't publish")
 # A count at the start of a screen finding, as the screen writes it: a number, "<minimum", "none", "all but fewer
 # than ...", or a range ("11 to 29", "at least 30").
 LEADING_COUNT = re.compile(r"^(?:none|<\d+|all but fewer than \d+|\d+ to \d+|at least \d+|\d+)(?= )")
@@ -142,13 +145,17 @@ def build_report(info: dict, tables: dict[str, pd.DataFrame], gate_log: list[dic
     doc.p("What was run, on what, and why each check came out as it did. Every number below is from the published "
           f"tables, after the safety gate: counts from 1 to {info['min_count'] - 1} are shown as \"<{info['min_count']}\".")
     doc.h("The run")
+    not_shown = info.get("plan_files_not_shown") or []
+    plan_hashes = "; ".join([f"{k}: {v}" for k, v in info["plan_files"].items()]
+                            + ([f"{' and '.join(not_shown)}: {PLAN_FILES_NOT_SHOWN}"] if not_shown else []))
     doc.table(["Item", "Value"], [
         ["Study", info["study"]], ["Registered plan", info.get("registered_plan", "")],
         ["Settings file", f"{info['settings_file']} (SHA-256 {info['settings_sha256']})"],
         ["Locked plan", f"version {info['plan_version']}, locked {info['locked_at']} by {info['locked_by']}"],
-        ["Plan files' SHA-256", "; ".join(f"{k}: {v}" for k, v in info["plan_files"].items())],
+        ["Plan files' SHA-256", plan_hashes],
         ["Tool", info["tool"]], ["Run at (UTC)", info["run_at"]],
         ["R", "; ".join(f"{k} {v}" for k, v in info.get("r_versions", {}).items())],
+        *([["Imputation", info["imputation"]]] if info.get("imputation") else []),
         ["Bootstrap", f"{info['resamples']} resamples, seed {info['seed']}"],
     ])
     doc.h("Inputs")
@@ -203,4 +210,4 @@ def build_report(info: dict, tables: dict[str, pd.DataFrame], gate_log: list[dic
     return doc
 
 
-__all__ = ["Doc", "build_report", "results_summary", "without_count", "COUNT_NOT_SHOWN"]
+__all__ = ["Doc", "build_report", "results_summary", "without_count", "COUNT_NOT_SHOWN", "PLAN_FILES_NOT_SHOWN"]

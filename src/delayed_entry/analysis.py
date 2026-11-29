@@ -161,9 +161,14 @@ def group_counts(frame: pd.DataFrame, column: str, names) -> dict[str, int]:
 # The cohort with outcomes
 # ---------------------------------------------------------------------------
 def _time_check_rule(c: Cohort) -> str:
+    return _time_check(c)["id"]
+
+
+def _time_check(c: Cohort) -> dict:
+    """The cohort rule that holds the structural time check: its id and its label (the flow's step name)."""
     for r in c.rules:
         if any(cond.get("check") == STRUCTURAL_TIME_CHECK for cond in r["all_of"]):
-            return r["id"]
+            return r
     raise RunStop(f"no cohort rule holds the structural check '{STRUCTURAL_TIME_CHECK}'")
 
 
@@ -279,7 +284,7 @@ def build_analysis(tables: StandardTables, settings: Settings, profile: Capabili
         "time at risk from the times themselves", PASS if removed == 0 else APPLIED,
         "every eligible patient's follow-up ends after entry, as the source's own record said" if removed == 0 else
         f"{show(removed, min_count)} more eligible patients have follow-up that ends on or before entry: excluded at "
-        f"the cohort rule '{_time_check_rule(c)}' and counted there"))
+        f"the flow's step \"{_time_check(c).get('label') or _time_check_rule(c)}\" and counted there"))
     flow = c.flow(start_label="Patients in the source", before=list(source_steps or []))
 
     e = c.eligible

@@ -219,12 +219,87 @@ def test_the_screen_counts_are_hidden_only_when_the_run_excluded_patients_after_
     assert "BRAF V600E has fewer than 30 patients" in md                 # a settings number, not a count: kept
 
 
+@pytest.mark.parametrize("withheld", [True, False])
+def test_the_plan_files_hashes_are_left_out_while_the_screen_counts_are_withheld(withheld):
+    # plan.md and plan.yaml hold the screen's counts, and most of each can be rebuilt from the public settings and
+    # code, so their hash would let someone check guesses of a withheld count. The settings file's always stays.
+    hashes = {"plan.md": "a" * 64, "plan.yaml": "b" * 64, "settings.yaml": "c" * 64}
+    shown, private = run_module.public_plan_files(hashes, withheld)
+    assert set(shown) == ({"settings.yaml"} if withheld else set(hashes))
+    assert private == (["plan.md", "plan.yaml"] if withheld else [])
+    est = pd.DataFrame(columns=["analysis", "pass", "quantity", "group", "estimate", "lower", "upper"])
+    bias = pd.DataFrame(columns=["analysis", "quantity", "group", "estimate", "lower", "upper", "label"])
+    info = report_info(withheld) | {"plan_files": shown, "plan_files_not_shown": private}
+    md = build_report(info, {"estimates.csv": est, "bias.csv": bias}, [], []).markdown()
+    assert "c" * 64 in md
+    assert ("a" * 64 in md or "b" * 64 in md) is not withheld
+    assert ("plan.md and plan.yaml: kept with the lock in the work folder" in md) is withheld
+
+
+def test_the_files_list_says_which_curves_are_drawn(tmp_path):
+    for name in run_module.FILES:
+        (tmp_path / name).write_text("")
+    groups = ["All patients", "A", "B"]
+    none = run_module._files(tmp_path, {g: "a reason" for g in groups}, groups)
+    assert "none in this run" in none["curves.csv"] and "no curves are drawn" in none["figure_km.svg"]
+    some = run_module._files(tmp_path, {"A": "a reason"}, groups)
+    assert "for All patients, B only" in some["curves.csv"]
+    assert run_module._files(tmp_path, {}, groups) == run_module.FILES
+    assert "in months" in run_module.FILES["s3_delays.csv"]
+
+
+def test_the_limits_give_the_balance_left_and_the_proportional_hazards_test(tmp_path):
+    from types import SimpleNamespace
+
+    from delayed_entry.analysis import RUN as RAN
+    s = load_settings(CRC_SETTINGS)
+    target = s.read("weighting.balance_target_smd")
+    data = SimpleNamespace(covariate_plan={"missing_data_rule": "complete cases"},
+                           analyses=[SimpleNamespace(kind="ph_check", status=RAN, id="SA5")])
+    balance = pd.DataFrame({"term": ["x", "y", "z"], "largest_smd_after": ["0.05", "0.12", "0.274"],
+                            f"after_below_{target:g}": ["True", "False", "False"]})
+    est = pd.DataFrame({"analysis": ["SA5"], "pass": ["corrected"], "quantity": ["Schoenfeld test p (global)"],
+                        "group": ["All patients"], "estimate": ["0.00731"], "lower": [""], "upper": [""]})
+    out = run_module._limits(data, {"weighted": {"balanced": False}, "assumptions": {"ph_rejected": True}},
+                             {"balance.csv": balance, "estimates.csv": est}, s)
+    text = " ".join(out)
+    assert f"left 2 of its 3 terms at or above the balance target of {target:g}" in text and "the largest 0.27" in text
+    assert "pass 3a remains the main adjusted result" in text and "at least one term" not in text
+    assert "one global Schoenfeld test" in text and "p = 0.0073" in text
+    assert f"threshold of {s.read('ph_check.p_threshold'):g}" in text and "one hazard ratio per comparison" not in text
+
+
+@needs_r
+def test_the_gate_tallies_are_of_the_files_own_rows(whole_run):
+    base, _, summary = whole_run
+    out = base / "out"
+    md = (out / "run_report.md").read_text(encoding="utf-8")
+    for name in ("counts.csv", "descriptives.csv"):
+        t = pd.read_csv(out / name, dtype=str, keep_default_na=False)
+        hidden = int(t["patients"].isin(["not shown", "<11"]).sum())
+        assert f"{hidden} of the {len(t)} rows of {name} hidden" in md, name
+
+
+@needs_r
+def test_the_run_report_explains_the_conditional_sa6_and_stratified_rows(whole_run):
+    base, settings, _ = whole_run
+    md = (base / "out" / "run_report.md").read_text(encoding="utf-8")
+    assert "The stability rule: a group's corrected curve is read only from t*" in md
+    assert "SA6, the quasi-independence check" in md and "transformation-model estimator" in md
+    assert "Pass 3b's contrasts in bias.csv are its medians and RMST" in md
+    if any(a["kind"] == "adjusted_variant" and a["run"] for a in load_settings(settings).read("analyses")):
+        assert "rows carry pass 3a's names" in md
+    m = json.loads((base / "out" / OUTPUTS_MANIFEST).read_text(encoding="utf-8"))
+    withheld = COUNT_NOT_SHOWN in md
+    assert ("plan_files_not_shown" in m) is withheld and ("plan.md" in m["plan_files"]) is not withheld
+
+
 @needs_r
 def test_a_genie_bpc_run_prints_the_citation_and_warns_while_the_acknowledgment_is_blank(whole_run):
     _, _, summary = whole_run
     md = (whole_run[0] / "out" / "run_report.md").read_text(encoding="utf-8")
     assert "## Data source and attribution" in md and "Cancer Discov. 2017;7(8):818-831" in md
-    assert "Dataset version: GENIE BPC crc_v2.0 (Synapse syn30991637)" in md
+    assert "Dataset version: GENIE BPC CRC v2.0-public (Synapse syn30991637)" in md
     check = next(c for c in summary["checks"] if c["check"] == "the attribution the source's terms require")
     if genie_bpc.profile().attribution["acknowledgment"]:
         assert check["verdict"] == "pass" and "NOT FILLED IN" not in md
@@ -279,6 +354,10 @@ def test_an_imputed_run_says_so_and_passes_the_gate(imputed_run):
     assert check["verdict"] == "applied"
     md = (base / "out" / "run_report.md").read_text(encoding="utf-8")
     assert "multiple imputation (3 imputations" in md and "Rubin's rules" in md
+    # The engine that imputed is named; mice is listed only when it did.
+    assert "| Imputation | 3 imputations by chained equations, by the pipeline's own engine (R/impute.R) |" in md
+    r_row = next(line for line in md.splitlines() if line.startswith("| R |"))
+    assert "mice" not in r_row
     assert any(g["check"].startswith("balance") for g in summary["gate"])
 
 

@@ -130,9 +130,10 @@ unchanged: the code reused here was copied from it, never imported.
 6. **The reports** (`delayed_entry.reports`, `delayed_entry.run_report`): `flow.csv`, `counts.csv`,
    `descriptives.csv`, `risk_table.csv`, `curves.csv`, `estimates.csv`, `bias.csv`, `balance.csv`,
    `s3_delays.csv` and `figure_km.svg` (text kept as text), the run report in Markdown and HTML (the inputs
-   and their checksums, the capability profile, the screen's three lists, the plan's hashes, each check with
-   its verdict, and a plain summary of the results with their labels), and `outputs_manifest.json` with the
-   SHA-256 of every input and output. No local path and no row-level value is written to the output folder.
+   and their checksums, the capability profile, the screen's three lists, the plan's hashes (plan.md's and
+   plan.yaml's left out when the screen's counts are withheld, since those files hold them), each check with
+   its verdict, notes on what the tables' rows mean, and a plain summary of the results with their labels),
+   and `outputs_manifest.json` with the SHA-256 of every input and output. No local path and no row-level value is written to the output folder.
 
 The run's row-level files (`analysis_cohort.parquet` and the others R reads, and R's results) stay in
 `<work folder>/run_plan_v<n>/`.
@@ -409,8 +410,9 @@ acknowledgment the terms of use give:
   AACR Project GENIE registry, as well as members of the consortium for their commitment
   to data sharing. Interpretations are the responsibility of study authors.
 
-A run on GENIE BPC prints this attribution in its run report, with the release it read, from the GENIE BPC
-capability profile (`src/delayed_entry/adapters/genie_bpc/profile.yml`).
+A run on GENIE BPC prints this attribution in its run report, with the release it read by the release's own
+name (for example "GENIE BPC NSCLC v2.0-public (Synapse syn27056697)"), from the GENIE BPC capability profile
+(`src/delayed_entry/adapters/genie_bpc/profile.yml`) and the release list (`synapse_releases.yml`).
 
 ## Security
 

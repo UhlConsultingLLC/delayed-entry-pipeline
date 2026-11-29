@@ -37,8 +37,8 @@ from delayed_entry.gate import DATE, Gate, GateError, check_outputs, plain_ids
 from delayed_entry.hashing import sha256_file
 from delayed_entry.lock import MANIFEST, PLAN_MD, PLAN_YAML, LockError, require_lock, verify_lock
 from delayed_entry.privacy import check_not_cloud
-from delayed_entry.reports import FLOAT_FORMAT, Results, build_tables
-from delayed_entry.run_report import build_report
+from delayed_entry.reports import FLOAT_FORMAT, NO_DEATH_BEFORE_T_STAR, Results, build_tables
+from delayed_entry.run_report import PLAN_FILES_NOT_SHOWN, build_report
 from delayed_entry.screen import BLOCK, PRIMARY, screen
 from delayed_entry.settings import Settings, load_settings
 from delayed_entry.tables import outcome_blind
@@ -60,7 +60,7 @@ FILES = {
     "estimates.csv": "every estimate: medians, RMST, survival at fixed times, hazard ratios, the assumption checks",
     "bias.csv": "every naive-minus-corrected contrast, with its interval, bar and label",
     "balance.csv": "pass 3b's covariate balance, before and after weighting",
-    "s3_delays.csv": "the wait from diagnosis to the entry event",
+    "s3_delays.csv": "the wait from diagnosis to the entry event, in months: its quartiles, overall and by group and trait",
     "figure_km.svg": "the naive and corrected curves by group, with the numbers at risk",
     "run_report.md": "this report",
     "run_report.html": "this report, as a web page",
@@ -112,7 +112,7 @@ def labels(settings: Settings) -> dict:
         "unstable": f"described: corrected risk set never reaches {settings.read('stability.risk_set')}",
         "described": "described, not labeled (%s)",
         "all_patients": "all patients: described, not labeled",
-        "no_death_before_t_star": "described: no death before t*",
+        "no_death_before_t_star": NO_DEATH_BEFORE_T_STAR,
         "imperfectly_balanced": "imperfectly balanced",
     }
 
@@ -348,8 +348,7 @@ def run(settings_path, work, out, *, clinical=None, genomic=None, mapping=None, 
     (staging / "figure_km.svg").write_bytes(figure.encode("utf-8"))
     published = {name: pd.read_csv(staging / name, dtype=str, keep_default_na=False) for name in tables}
     info = _report_info(settings, result, m, plan, data, r_info, checks, stamp, gate)
-    info["files"] = {k: v for k, v in FILES.items() if (staging / k).exists() or k.startswith("run_report")
-                     or k == OUTPUTS_MANIFEST}
+    info["files"] = _files(staging, withheld, [ALL] + res.groups)
     screen_check = {"check": "the readiness screen's counts, over the screen's cohort, in this report",
                     "verdict": "withheld" if info["screen_counts_withheld"] else "pass",
                     "detail": "the checks that need outcomes excluded patients after the screen, so its counts could "
@@ -360,15 +359,18 @@ def run(settings_path, work, out, *, clinical=None, genomic=None, mapping=None, 
                                                     {"check": "security scan of every file to be published (IDs, "
                                                      "dates, row-level columns, small counts, file types)",
                                                      "verdict": "pass", "detail": "read back before copying"}],
-                       res.notes + _limits(data, r_info))
+                       res.notes + _limits(data, r_info, published, settings))
     (staging / "run_report.md").write_bytes(doc.markdown().encode("utf-8"))
     (staging / "run_report.html").write_bytes(doc.html().encode("utf-8"))
     outputs = {f.name: sha256_file(f) for f in sorted(staging.iterdir())}
+    plan_files, private = public_plan_files(m["plan_files"], info["screen_counts_withheld"])
     (staging / OUTPUTS_MANIFEST).write_bytes((json.dumps(
         {"run_at_utc": stamp, "plan_version": m["plan_version"], "tool": f"delayed-entry-pipeline {__version__}",
          "inputs": [{"file": Path(i["path"]).name, "sha256": i["sha256"]} for i in m["inputs"]],
          "settings": {"file": Path(m["settings"]["path"]).name, "sha256": m["settings"]["sha256"]},
-         "plan_files": m["plan_files"], "outputs": outputs}, indent=2) + "\n").encode("utf-8"))
+         "plan_files": plan_files,
+         **({"plan_files_not_shown": {"files": private, "why": PLAN_FILES_NOT_SHOWN}} if private else {}),
+         "outputs": outputs}, indent=2) + "\n").encode("utf-8"))
     ids, numeric = plain_ids(set(result.tables.patients["patient_id"].astype(str))
                              | set(result.tables.tests["test_id"].astype(str)))
     allowed = _allowed_dates(settings, manifest, stamp)
@@ -397,21 +399,77 @@ def _allowed_dates(settings: Settings, manifest: Path, stamp: str) -> set[str]:
     return {d for t in texts for d in DATE.findall(t)}
 
 
-def _limits(data: AnalysisData, r_info: dict) -> list[str]:
+def imputation_engine(settings: Settings) -> str:
+    """The imputation engine the settings' imputation model names, in words."""
+    model = settings.read("missing_data.imputation_model") if settings.has("missing_data.imputation_model") else {}
+    return "mice" if (model or {}).get("engine") == "mice" else \
+        "chained equations, by the pipeline's own engine (R/impute.R)"
+
+
+def _limits(data: AnalysisData, r_info: dict, published: dict[str, pd.DataFrame], settings: Settings) -> list[str]:
+    """The report's notes on the run's limits, from the published tables where they hold the numbers."""
     out = []
     if data.covariate_plan["missing_data_rule"] == "multiple imputation":
         m = r_info.get("adjusted", {}).get("model", {}).get("imputations")
         out.append(f"More eligible patients lacked an adjustment variable than the settings' complete-case share, so "
-                   f"every adjusted and weighted model used multiple imputation ({m} imputations, as the settings' "
-                   "imputation model says). Hazard ratios are pooled by Rubin's rules; each bootstrap resample was "
-                   "imputed once; other point estimates, and pass 3b's balance, are averages across the imputations.")
+                   f"every adjusted and weighted model used multiple imputation ({m} imputations, by "
+                   f"{imputation_engine(settings)}, as the settings' imputation model says). Hazard ratios are pooled "
+                   "by Rubin's rules; each bootstrap resample was imputed once; other point estimates, and pass 3b's "
+                   "balance, are averages across the imputations.")
     if r_info.get("weighted", {}).get("balanced") is False:
-        out.append("Pass 3b's weighting left at least one term at or above the balance target, so its results are "
-                   "labeled imperfectly balanced and pass 3a stays the main adjusted result.")
+        target = settings.read("weighting.balance_target_smd")
+        b = published.get("balance.csv")
+        col = f"after_below_{target:g}"
+        if b is not None and col in b and len(b):
+            after = pd.to_numeric(b["largest_smd_after"], errors="coerce")
+            over = int((b[col].astype(str) != "True").sum())
+            how = (f"left {over} of its {len(b)} terms at or above the balance target of {target:g} after weighting "
+                   f"(the largest {after.max():.2f}; balance.csv)")
+        else:
+            how = "left at least one term at or above the balance target"
+        out.append(f"Pass 3b's weighting {how}, so its results are labeled imperfectly balanced. As the plan says, "
+                   "pass 3a remains the main adjusted result: its corrected hazard ratios are the primary adjusted "
+                   "ones.")
     if r_info.get("assumptions", {}).get("ph_rejected"):
-        out.append("The proportional-hazards check rejected one hazard ratio per comparison: split hazard ratios are "
-                   "added, and RMST differences are the main comparison summary.")
+        ph = next((a for a in data.analyses if a.kind == "ph_check" and a.status == RUN), None)
+        est = published.get("estimates.csv")
+        row = None if est is None or ph is None else \
+            est[(est["analysis"] == ph.id) & (est["quantity"] == "Schoenfeld test p (global)")]
+        p = f", p = {float(row['estimate'].iloc[0]):.2g}" if row is not None and len(row) else ""
+        out.append(f"The proportional-hazards check{' (' + ph.id + ')' if ph else ''} is one global Schoenfeld test on "
+                   f"the corrected Cox model{p}, below the settings' threshold of "
+                   f"{settings.read('ph_check.p_threshold'):g}: proportional hazards were rejected, so hazard ratios "
+                   f"split at {settings.read('ph_check.split_months'):g} months are added, and RMST differences are "
+                   "the main comparison summary.")
     return out
+
+
+def _files(staging: Path, withheld: dict, groups: list[str]) -> dict[str, str]:
+    """The Files section's list: each published file and what it holds in this run."""
+    files = {k: v for k, v in FILES.items() if (staging / k).exists() or k.startswith("run_report")
+             or k == OUTPUTS_MANIFEST}
+    if withheld:
+        drawn = [g for g in groups if g not in withheld]
+        if drawn:
+            files["curves.csv"] = (f"the Kaplan-Meier steps that may be drawn, in months: for {', '.join(drawn)} only; "
+                                   "the other groups' curves are withheld (see the notes)")
+            files["figure_km.svg"] = ("the naive and corrected curves of the groups whose curves may be drawn, and every "
+                                      "group's numbers at risk")
+        else:
+            files["curves.csv"] = ("the Kaplan-Meier steps that may be drawn: none in this run, since every group's "
+                                   "curves are withheld (see the notes), so it holds only its header")
+            files["figure_km.svg"] = "the numbers at risk by group; no curves are drawn, since every group's are withheld"
+    return files
+
+
+def public_plan_files(plan_files: dict[str, str], screen_counts_withheld: bool) -> tuple[dict[str, str], list[str]]:
+    """The plan files' SHA-256 that may be published, and the files left out. When the screen's counts are withheld,
+    plan.md's and plan.yaml's are left out: most of each file can be rebuilt from the public settings and code, so
+    their hash would let someone check guesses of the hidden counts. The settings file's stays (it is public)."""
+    if not screen_counts_withheld:
+        return dict(plan_files), []
+    private = [k for k in plan_files if k in (PLAN_MD, PLAN_YAML)]
+    return {k: v for k, v in plan_files.items() if k not in private}, private
 
 
 def _report_info(settings, result, m, plan, data, r_info, checks, stamp, gate) -> dict:
@@ -419,16 +477,22 @@ def _report_info(settings, result, m, plan, data, r_info, checks, stamp, gate) -
     for s in r_info.values():
         if isinstance(s.get("packages"), dict):
             versions |= s["packages"]
+    withheld = data.excluded_after_screen > 0
+    plan_files, private = public_plan_files(m["plan_files"], withheld)
+    imputing = data.covariate_plan["missing_data_rule"] == "multiple imputation"
     return {
         "study": settings.read("study.name"), "registered_plan": settings.read("study.registered_plan"),
         "settings_file": Path(m["settings"]["path"]).name, "settings_sha256": m["settings"]["sha256"],
         "plan_version": m["plan_version"], "locked_at": m["locked_at_utc"], "locked_by": m["locked_by"],
-        "plan_files": m["plan_files"], "tool": f"delayed-entry-pipeline {__version__}", "run_at": stamp,
+        "plan_files": plan_files, "plan_files_not_shown": private,
+        "imputation": (f"{settings.read('missing_data.imputations')} imputations by {imputation_engine(settings)}"
+                       if imputing else ""),
+        "tool": f"delayed-entry-pipeline {__version__}", "run_at": stamp,
         "r_versions": versions, "resamples": settings.read("uncertainty.bootstrap_resamples"),
         "seed": settings.read("uncertainty.seed"),
         "inputs": [{"file": Path(i["path"]).name, "sha256": i["sha256"]} for i in m["inputs"]],
         "profile": result.profile.to_dict(), "screen": plan["readiness_screen"], "checks": checks,
-        "screen_counts_withheld": data.excluded_after_screen > 0,
+        "screen_counts_withheld": withheld,
         "analyses": [a.to_dict() for a in data.analyses], "min_count": gate.min_count,
         "horizon": settings.read("time.horizon_years"), "interval_level": settings.read("uncertainty.interval_level"),
     }

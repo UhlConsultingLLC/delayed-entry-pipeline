@@ -55,7 +55,7 @@ if (step == "primary") {
   write_table(con, r$value$estimates, run_dir, "r_adjusted.parquet")
   write_table(con, bias_table(r$value$bias, r$value$boot, d1_primary), run_dir, "r_adjusted_bias.parquet")
   done$model <- list(patients = r$value$patients, imputations = imputations())
-  done$packages <- as.list(versions(c("survival", "mice", "duckdb")))
+  done$packages <- as.list(versions(c("survival", imputation_packages(), "duckdb")))
 } else if (step == "adjusted") {
   covariates <- read_table(con, run_dir, "covariates.parquet")
   frame <- model_frame(cohort, covariates)
@@ -95,7 +95,7 @@ if (step == "primary") {
   write_table(con, tables$bias, run_dir, "r_weighted_bias.parquet")
   done$balanced <- balanced(bal)
   done$weights <- list(patients = n_model, imputations = if (imputing()) imputations() else 0L)
-  done$packages <- as.list(versions(c("survival", "WeightIt", "cobalt", if (imputing()) "mice", "duckdb")))
+  done$packages <- as.list(versions(c("survival", "WeightIt", "cobalt", imputation_packages(), "duckdb")))
 } else if (step == "assumptions") {
   if (isTRUE(SPEC$run_ph_check)) {
     ph <- ph_test(cohort)
@@ -121,7 +121,7 @@ if (step == "primary") {
     if (!is.null(t)) write_table(con, t, run_dir, sprintf("r_secondary_%s.parquet", part))
   }
   done$analyses <- names(out$results)
-  done$packages <- as.list(versions(c("survival", if (imputing()) "mice", "duckdb")))
+  done$packages <- as.list(versions(c("survival", imputation_packages(), "duckdb")))
 } else {
   stop("unknown step: ", step)
 }

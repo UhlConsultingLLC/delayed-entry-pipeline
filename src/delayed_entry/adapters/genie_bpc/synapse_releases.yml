@@ -7,6 +7,7 @@
 # (version 2.2.0), whose file IDs match the files the CRC BPC study downloaded.
 
 crc_v2.0:
+  name: CRC v2.0-public           # the release's own name, for the attribution's dataset version
   release: syn30991637            # CRC > 2.0-public
   parts:
     documentation: {folder: syn30991666, patient_data: false}
@@ -14,6 +15,7 @@ crc_v2.0:
     genomic: {folder: syn39802595, patient_data: true}
 
 nsclc_v2.0:
+  name: NSCLC v2.0-public
   release: syn27056697            # NSCLC > 2.0-public, released 2022-05
   parts:
     documentation: {folder: syn29288688, patient_data: false}   # data guide, variable synopsis, cBioPortal crosswalk

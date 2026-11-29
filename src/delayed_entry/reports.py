@@ -37,6 +37,7 @@ from delayed_entry.settings import Settings
 from delayed_entry.tables import FIELDS
 
 ALL = "All patients"
+NO_DEATH_BEFORE_T_STAR = "described: no death before t*"   # the label R gives (run.labels passes it on)
 FLOAT_FORMAT = "%.6g"
 SMD_DECIMALS_AFTER = 3          # balance after weighting: shown to three decimals (it can't be worked back to counts)
 FLAG_LABELS = {
@@ -208,13 +209,7 @@ class Results:
         for a in {a for a, _ in self.n}:
             self.n[(a, ALL)] = sum(self.n.get((a, grp), 0) for grp in self.analysis_groups(a))
         self.hidden_sizes = {tuple(k.split(" | ", 1)) for k in cv if " | " in k and k not in self.counts_shown}
-        g.record("counts: small counts and subtraction", "pass",
-                 f"{len(cv) - len(self.counts_shown & set(cv))} of {len(cv)} counts hidden or merged")
-        g.record("descriptives: small counts and subtraction", "pass",
-                 f"{len([k for k in dv if k not in self.desc_shown])} of {len(dv)} counts hidden")
-        if cross:
-            g.record("counts and descriptives judged together", "pass",
-                     f"{len(cross)} relations between the two tables checked")
+        self.cross = cross
 
     def flag_label(self, key: str) -> str:
         label = FLAG_LABELS[key]
@@ -229,7 +224,14 @@ class Results:
             return list(x.grouping.levels)
         return self.groups
 
+    def hidden_rows(self, t: pd.DataFrame) -> int:
+        return int(t["patients"].astype(str).isin([NOT_SHOWN, self.gate.small_text]).sum())
+
     def counts_table(self) -> pd.DataFrame:
+        """counts.csv, with the gate's record. Its tally is of the file's own rows (the survival-after-entry count
+        among them), so it can be checked against the file."""
+        if hasattr(self, "_counts_t"):
+            return self._counts_t
         hidden_extra = set()
         for b, d in self.spec.biomarkers.items():
             un, ni = f"{b} | {d['unknown'][0]}", f"{b} | {d['not_in'][0]}"
@@ -241,11 +243,29 @@ class Results:
         window = self.d.d2["window_days"]
         rows.append({"table": "D2", "group": f"eligible patients who died within {window:g} days of their entry event",
                      "patients": self.d.d2["reported_as"]})
-        return pd.DataFrame(rows)
+        t = pd.DataFrame(rows)
+        left_out = len([k for k in self.count_order if k in hidden_extra])
+        self.gate.record("counts: small counts and subtraction", "pass",
+                         f"{self.hidden_rows(t)} of the {len(t)} rows of counts.csv hidden"
+                         + (f"; {left_out} counts left out, merged into another row" if left_out else ""))
+        self._counts_t = t
+        return t
 
     def descriptives_table(self) -> pd.DataFrame:
-        return pd.DataFrame([{"table": k.split(" | ")[0], "group": k.split(" | ", 1)[1],
-                              "patients": show(self.dv, k, self.desc_shown, self.gate)} for k in self.desc_order])
+        """descriptives.csv, with the gate's records: its tally, of the file's own rows, and the relations judged
+        with counts.csv."""
+        if hasattr(self, "_desc_t"):
+            return self._desc_t
+        t = pd.DataFrame([{"table": k.split(" | ")[0], "group": k.split(" | ", 1)[1],
+                           "patients": show(self.dv, k, self.desc_shown, self.gate)} for k in self.desc_order])
+        self.gate.record("descriptives: small counts and subtraction", "pass",
+                         f"{self.hidden_rows(t)} of the {len(t)} rows of descriptives.csv hidden")
+        if self.cross:
+            n = len(self.cross)
+            self.gate.record("counts and descriptives judged together", "pass",
+                             f"{n} relation{'' if n == 1 else 's'} between the two tables checked")
+        self._desc_t = t
+        return t
 
     def flow_table(self) -> pd.DataFrame:
         return public_flow(self.d.flow[["label", "excluded", "remaining"]], min_count=self.gate.min_count)
@@ -356,9 +376,14 @@ class Results:
                 if s.group != ALL:
                     rows.append((self.qi.id, "transformation model", "median, months", s.group, s.median_transformation,
                                  None, None, s.warning if isinstance(s.warning, str) else ""))
+            self.notes.append(self.qi_explained(tau))
         if self.has("r_secondary_estimates.parquet"):
             for a, t in self.r("r_secondary_estimates.parquet").groupby("analysis", sort=False):
                 from_passes(t, a)
+        for a in self.d.analyses:
+            if a.kind == "adjusted_variant" and a.status == RUN:
+                self.notes.append(f"{a.id}'s rows carry pass 3a's names (\"3a naive\", \"3a corrected\"): it is pass "
+                                  f"3a's adjusted Cox model, stratified by {humanize(a.stratify_by).lower()}.")
         out = pd.DataFrame(rows, columns=["analysis", "pass", "quantity", "group", "estimate", "lower", "upper", "note"])
         out = small_group_rule(out, [self.patients_behind(a, grp) for a, grp in zip(out["analysis"], out["group"])],
                                self.gate)
@@ -397,6 +422,57 @@ class Results:
     def qi_note(self) -> str:
         return f"{self.qi.id}: entry and survival may be dependent (Kendall's tau interval excludes 0)"
 
+    def qi_explained(self, tau: pd.DataFrame) -> str:
+        """The run report's note on the quasi-independence check: what its rows are, which estimator couldn't
+        assess which group, and what the transformation-model medians are."""
+        estimators = list(dict.fromkeys(tau["estimator"]))
+        unassessed = [f"{s.estimator} for {s.group} ({tau_verdict(s).removeprefix('not assessed: ')})"
+                      for s in tau.itertuples() if s.flagged is None or pd.isna(s.flagged)]
+        return (f"{self.qi.id}, the quasi-independence check: the conditional Kendall's tau between entry and survival, "
+                f"for all patients and each group, by {'each estimator the settings name (' + ', '.join(estimators) + ')' if len(estimators) > 1 else 'the ' + estimators[0] + ' estimator'}"
+                "; a group whose interval excludes 0 is flagged, and its corrected estimates and contrasts then say so. "
+                + (f"Not assessed, so neither flagged nor cleared: {'; '.join(unassessed)}. " if unassessed else "")
+                + "Its \"transformation model\" medians re-estimate each group's survival with the transformation-model "
+                  "estimator for dependent truncation (tranSurv's trSurvfit): a check only, with no interval, which no "
+                  "label reads.")
+
+    def stability_explained(self, bias: pd.DataFrame) -> str | None:
+        """The run report's note on the stability rule and its "conditional on t*" rows: each group's t* (to the
+        nearest month, so no patient's own entry time is printed) and which groups' conditional rows are labeled."""
+        if not self.has("r_stability.parquet"):
+            return None
+        st = self.r("r_stability.parquet")
+        size = self.s.read("stability.risk_set")
+        no_death = NO_DEATH_BEFORE_T_STAR
+
+        def when(days) -> str:
+            m = float(days) / self.dpm
+            return "under a month" if m < 0.5 else f"about {m:.0f} month{'' if round(m) == 1 else 's'}"
+        reached = st[st["t_star_days"].notna()]
+        never = list(st.loc[st["t_star_days"].isna(), "group"])
+        cond = bias[bias["analysis"] == "conditional on t*"].drop_duplicates("group")
+        labels = dict(zip(cond["group"], cond["label"].astype(str)))
+        rated = ("clearly material", "material", "not material")
+        co = [g for g in reached["group"] if labels.get(g) in rated]
+        none = [g for g in reached["group"] if labels.get(g) == no_death]
+        text = (f"The stability rule: a group's corrected curve is read only from t*, the first time its corrected risk "
+                f"set reaches {size} patients (" + "; ".join(f"{g}: {when(d)}" for g, d in
+                                                          zip(reached["group"], reached["t_star_days"])) + ").")
+        if co:
+            text += (f" A death came at or before t* in {', '.join(co)}, so for {'it' if len(co) == 1 else 'them'} the "
+                     "curves conditional on surviving to t* are co-primary: the \"conditional on t*\" rows in bias.csv "
+                     "are labeled against the same bars.")
+        if none:
+            text += (f" No death came before t* in {', '.join(none)}, so their \"conditional on t*\" rows are described "
+                     f"(\"{no_death}\").")
+        rest = [g for g in reached["group"] if g not in co and g not in none]
+        if rest:
+            text += f" {', '.join(rest)} stay{'s' if len(rest) == 1 else ''} described, as in every other analysis."
+        if never:
+            text += (f" The corrected risk set of {', '.join(never)} never reaches {size}, so there is no t* and "
+                     f"{'its' if len(never) == 1 else 'their'} estimates are described throughout.")
+        return text
+
     def flag_qi(self, t: pd.DataFrame, rows: pd.Series) -> pd.DataFrame:
         flagged = self.qi_flagged()
         if not flagged:
@@ -426,6 +502,12 @@ class Results:
         t = self.hide_pooled(t, "bias.csv")
         if self.imputing:
             t = add_note(t, t["analysis"].map(self.is_adjusted), self.averaged_note + "; each bootstrap resample imputed once")
+        stability = self.stability_explained(t)
+        if stability:
+            self.notes.append(stability)
+        self.notes.append("Pass 3b's contrasts in bias.csv are its medians and RMST and the change in the RMST gap; its "
+                          "hazard ratios are in estimates.csv, with no naive-to-corrected ratio, since the plan takes the "
+                          "adjusted hazard-ratio contrasts from pass 3a.")
         return self.flag_qi(t, t["analysis"].isin(["primary", "3a", "3b", "conditional on t*"]))
 
     def hide_pooled(self, t: pd.DataFrame, name: str) -> pd.DataFrame:
@@ -641,11 +723,12 @@ def figure_km(curves: pd.DataFrame, risk: pd.DataFrame, groups: list[str], years
 def build_tables(res: Results) -> tuple[dict[str, pd.DataFrame], str, dict]:
     """Every results table and the figure, each through the gate's rules. Returns the tables, the figure and the
     curves withheld."""
+    counts, desc = res.counts_table(), res.descriptives_table()      # first, so the gate's log keeps its order
     curves, withheld = res.curves()
     tables = {
         "flow.csv": res.flow_table(),
-        "counts.csv": res.counts_table(),
-        "descriptives.csv": res.descriptives_table(),
+        "counts.csv": counts,
+        "descriptives.csv": desc,
         "risk_table.csv": res.risk(),
         "curves.csv": curves,
         "estimates.csv": res.estimates_table(),

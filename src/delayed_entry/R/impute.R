@@ -12,6 +12,16 @@
 imputing <- function() identical(SPEC$missing_data$rule, "multiple imputation")
 imputations <- function() as.integer(SPEC$missing_data$imputations)
 
+# The packages the spec's imputation engine uses, for the step's record of versions: mice for the mice engine; for
+# the pipeline's own, nnet for multinomial draws and MASS for ordered ones, when the spec's methods use them.
+imputation_packages <- function() {
+  if (!imputing()) return(character())
+  model <- SPEC$missing_data$model
+  if (identical(model$engine, "mice")) return("mice")
+  methods <- unlist(model$methods)
+  c(if ("polyreg" %in% methods) "nnet", if ("polr" %in% methods) "MASS")
+}
+
 # The Nelson-Aalen cumulative hazard at each patient's exit, on one clock (the corrected one has delayed entry).
 cumulative_hazard <- function(x, pass) {
   fit <- survival::survfit(pass_formula(pass, "1"), data = x, conf.type = "none")

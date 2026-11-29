@@ -153,6 +153,18 @@ SPEC$settings_described <- NULL
 lab <- bias_table(b, bt, d1_short)
 check("otherwise a comparison not compared is the smallest group's", lab$label[lab$group == "A vs Ref"] == "not compared (smallest group)")
 
+# The packages a step records name the engine that imputed, never mice unless mice did
+check("the own engine records the packages its methods use", identical(imputation_packages(), "nnet"))
+SPEC$missing_data$model$methods$categorical <- "polr"
+check("an ordered method records MASS", identical(imputation_packages(), c("nnet", "MASS")))
+SPEC$missing_data$model$methods$categorical <- "polyreg"
+SPEC$missing_data$model$engine <- "mice"
+check("the mice engine records mice", identical(imputation_packages(), "mice"))
+SPEC$missing_data$model$engine <- "chained_equations"
+SPEC$missing_data$rule <- "complete cases"
+check("no imputation, no imputation package", length(imputation_packages()) == 0)
+SPEC$missing_data$rule <- "multiple imputation"
+
 # The mice engine, where mice loads (on Windows, Smart App Control can block a DLL it needs)
 if (isTRUE(tryCatch(requireNamespace("mice", quietly = TRUE), error = function(e) FALSE))) {
   SPEC$missing_data$model$engine <- "mice"

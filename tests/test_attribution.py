@@ -43,7 +43,7 @@ def test_genie_bpc_carries_the_consortium_citation_and_the_release_read():
     bare = genie_bpc.profile()
     assert "Cancer Discov. 2017;7(8):818-831" in bare.attribution["citation"] and bare.attribution["version"] is None
     res = genie_bpc.read(FIXTURE, None, crc_settings())
-    assert res.profile.attribution["version"] == "GENIE BPC crc_v2.0 (Synapse syn30991637)"
+    assert res.profile.attribution["version"] == "GENIE BPC CRC v2.0-public (Synapse syn30991637)"
     assert "version" not in res.profile.attribution_gaps()
 
 

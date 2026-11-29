@@ -41,12 +41,14 @@ def profile() -> CapabilityProfile:
 
 
 def with_release(prof: CapabilityProfile, cohort: str) -> CapabilityProfile:
-    """The profile with its attribution's dataset version filled in: the release the settings name, and its
-    Synapse ID from synapse_releases.yml. A version the profile already gives is kept."""
+    """The profile with its attribution's dataset version filled in: the release the settings name, by the
+    release's own name (such as "NSCLC v2.0-public") when synapse_releases.yml gives one, and its Synapse ID. A
+    version the profile already gives is kept."""
     if prof.attribution is None or prof.attribution.get("version"):
         return prof
-    release = (yaml.safe_load(RELEASES.read_text(encoding="utf-8")) or {}).get(cohort, {}).get("release")
-    version = f"GENIE BPC {cohort}" + (f" (Synapse {release})" if release else "")
+    known = (yaml.safe_load(RELEASES.read_text(encoding="utf-8")) or {}).get(cohort, {})
+    release = known.get("release")
+    version = f"GENIE BPC {known.get('name') or cohort}" + (f" (Synapse {release})" if release else "")
     return dataclasses.replace(prof, attribution={**prof.attribution, "version": version})
 
 
