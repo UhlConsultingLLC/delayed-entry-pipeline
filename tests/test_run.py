@@ -20,6 +20,7 @@ from delayed_entry.adapters import genie_bpc
 from delayed_entry.gate import Gate, GateError, check_outputs
 from delayed_entry.lock import LockError, lock_plan
 from delayed_entry.run import OUTPUTS_MANIFEST, R_DIR, ROptions, r_command, run
+from delayed_entry.run_report import COUNT_NOT_SHOWN, build_report
 from delayed_entry.screen import BURDEN_HIGH, BURDEN_LOW, screen
 from delayed_entry.settings import load_settings
 from delayed_entry.tables import conform, outcome_blind
@@ -179,6 +180,43 @@ def test_the_run_report_says_what_was_done_and_why(whole_run):
         assert heading in md
     assert "survival after the entry event" in md and "the locked plan, settings, defaults and inputs are unchanged" in md
     assert "<!doctype html>" in (whole_run[0] / "out" / "run_report.html").read_text(encoding="utf-8")
+    excluded = "| outcomes | time at risk from the times themselves | applied |" in md
+    verdict = "withheld" if excluded else "pass"
+    assert f"| the readiness screen's counts, over the screen's cohort, in this report | {verdict} |" in md
+    assert (COUNT_NOT_SHOWN in md) == excluded
+
+
+def report_info(withheld: bool) -> dict:
+    """A run's record with only what build_report reads, and a screen whose findings hold made-up counts in each
+    form the screen writes them."""
+    findings = ["123 eligible patients' first test has no record of whether it came back after follow-up ended",
+                "<11 eligible patients match more than one group's rules through calls in different genes",
+                "none of the Wild type group's eligible patients received a drug the settings list for BRAF V600E",
+                "all but fewer than 11 of the Wild type group's eligible patients received a drug",
+                "11 to 29 of the Wild type group's eligible patients received a drug",
+                "at least 30 of the Wild type group's eligible patients received a drug",
+                "BRAF V600E has fewer than 30 patients"]
+    item = lambda f: {"severity": "note", "analysis": "primary", "topic": "t", "finding": f, "effect": "e"}  # noqa: E731
+    return {"study": "s", "min_count": 11, "settings_file": "s.yaml", "settings_sha256": "x", "plan_version": 1,
+            "locked_at": "", "locked_by": "", "plan_files": {}, "tool": "", "run_at": "", "resamples": 0, "seed": 0,
+            "inputs": [], "profile": {}, "checks": [], "analyses": [], "horizon": 3, "interval_level": 0.95,
+            "files": {}, "screen": {"deviations_required": [item(f) for f in findings]},
+            "screen_counts_withheld": withheld}
+
+
+@pytest.mark.parametrize("withheld", [True, False])
+def test_the_screen_counts_are_hidden_only_when_the_run_excluded_patients_after_the_screen(withheld):
+    est = pd.DataFrame(columns=["analysis", "pass", "quantity", "group", "estimate", "lower", "upper"])
+    bias = pd.DataFrame(columns=["analysis", "quantity", "group", "estimate", "lower", "upper", "label"])
+    md = build_report(report_info(withheld), {"estimates.csv": est, "bias.csv": bias}, [], []).markdown()
+    counts = ("123 eligible", "<11 eligible", "none of", "all but fewer than 11 of", "11 to 29 of", "at least 30 of")
+    if withheld:
+        assert not any(c in md for c in counts)
+        assert md.count(f"{COUNT_NOT_SHOWN} eligible") == 2 and md.count(f"{COUNT_NOT_SHOWN} of the") == 4
+        assert "excluded patients after this screen" in md
+    else:
+        assert all(c in md for c in counts) and COUNT_NOT_SHOWN not in md
+    assert "BRAF V600E has fewer than 30 patients" in md                 # a settings number, not a count: kept
 
 
 @needs_r

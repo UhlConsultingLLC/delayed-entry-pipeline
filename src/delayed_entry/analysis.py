@@ -118,6 +118,8 @@ class AnalysisData:
                                          # the unknown group and those the analysis sets aside ("not in <id>")
     min_count: int
     blind_cohort: Cohort | None = None
+    excluded_after_screen: int = 0       # eligible on the screen, excluded by the checks that need outcomes: the
+                                         # screen's counts are then over a larger cohort than the published ones
 
     def analysis(self, analysis_id: str) -> PlannedAnalysis | None:
         return next((a for a in self.analyses if a.id == analysis_id), None)
@@ -425,7 +427,8 @@ def build_analysis(tables: StandardTables, settings: Settings, profile: Capabili
     return AnalysisData(
         cohort=cohort, covariates=covariates, coded=coded, secondary=secondary, clocks=clocks, analyses=analyses,
         d1=d1_frame, checks=checks, covariate_plan=covariate_plan, flow=flow, eligible=eligible, patients=patients,
-        d2=d2, genotype=genotype, biomarker_counts=biomarker_counts, min_count=min_count, blind_cohort=c)
+        d2=d2, genotype=genotype, biomarker_counts=biomarker_counts, min_count=min_count, blind_cohort=c,
+        excluded_after_screen=removed)
 
 
 def _biomarker(a: dict, blind, c: Cohort, cohort, inside, secondary, settings, profile, min_group, d1, analyses,

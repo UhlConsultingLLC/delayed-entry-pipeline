@@ -438,7 +438,7 @@ In the output folder:
 
 | File | What it holds |
 |---|---|
-| `run_report.html`, `run_report.md` | what was done and why: the inputs and their checksums, the attribution the source's terms require (when the profile gives one), the capability profile, the screen's three lists from the locked plan, the plan's hashes, each check with its verdict, what each analysis did, notes (for example curves withheld) and the results in brief |
+| `run_report.html`, `run_report.md` | what was done and why: the inputs and their checksums, the attribution the source's terms require (when the profile gives one), the capability profile, the screen's three lists from the locked plan (their counts not shown when the run excluded patients after the screen), the plan's hashes, each check with its verdict, what each analysis did, notes (for example curves withheld) and the results in brief |
 | `flow.csv` | the cohort's steps, merged so that no small count is shown or can be worked out |
 | `counts.csv` | each analysis's group sizes, and the survival-after-entry count |
 | `descriptives.csv` | the patients kept but counted, and the distributions described |
@@ -544,3 +544,4 @@ Notes for one machine (its folders, its R library, where its data and its locked
 | 2026-11-18 | SPSS (.sav) files in the flat-file adapter (step 4), with pyreadstat (the `spss` extra); `value_labels` applies to them too; one message in Part 5. |
 | 2026-11-17 | GENIE BPC panel sizes from a genomic_information file, by the optional settings choice `source.genie_bpc.panel_sizes`; the check after download judges the file against it; a center's BED file still stops the adapter; two messages in Part 5. |
 | 2026-11-28 | GENIE BPC (step 4): a column a release's documentation names but its file lacks is listed in the cohort's `raw_files.yml` under `absent` and read as blank, and a value a file spells differently from its documentation is listed in `cohort.yml` under `release_spellings` and read as documented; the check after download lists both as items to read, and still stops on any other. Found in NSCLC v2.0-public: `cpt_report_post_last_alive` is not in the panel test file, and one cigarette-use level is spelled "quit < 1 year". |
+| 2026-11-29 | The run report (step 10): when the checks that need outcomes exclude patients after the screen, the readiness screen's counts, which are over the screen's larger cohort, are written "[count not shown]", and the safety gate's list says so; beside the published counts they could give a small count away by subtraction. Found in the NSCLC run, where the time at risk check excluded patients the screen had kept. |

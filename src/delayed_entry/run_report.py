@@ -4,15 +4,28 @@ It holds the inputs and their checksums, the attribution the source's terms requ
 gives one), the capability profile, the readiness screen's three lists from the
 locked plan, the plan's hash, each check with its verdict (the lock, the checks that needed outcomes, the R steps,
 the safety gate), and a plain summary of the results with their labels. It is built from the published tables
-only, after the gate, so it can't hold a number the tables don't.
+only, after the gate, so it can't hold a number the tables don't. The one exception is the readiness screen's
+lists, whose counts are over the screen's cohort: when the checks that need outcomes excluded patients after the
+screen, that cohort is larger than the published one, and a screen count beside its published counterpart could
+give a small count away by subtraction. Those counts are then not shown.
 """
 from __future__ import annotations
 
 import html
+import re
 
 import pandas as pd
 
 ALL = "All patients"
+COUNT_NOT_SHOWN = "[count not shown]"
+# A count at the start of a screen finding, as the screen writes it: a number, "<minimum", "none", "all but fewer
+# than ...", or a range ("11 to 29", "at least 30").
+LEADING_COUNT = re.compile(r"^(?:none|<\d+|all but fewer than \d+|\d+ to \d+|at least \d+|\d+)(?= )")
+
+
+def without_count(finding: str) -> str:
+    """A screen finding with its leading count replaced, for a run whose cohort is smaller than the screen's."""
+    return LEADING_COUNT.sub(COUNT_NOT_SHOWN, finding, count=1)
 
 
 class Doc:
@@ -152,11 +165,18 @@ def build_report(info: dict, tables: dict[str, pd.DataFrame], gate_log: list[dic
     doc.h("Capability profile of the source")
     doc.table(["Item", "Value"], [[k, v] for k, v in info["profile"].items() if k not in ("sources", "attribution")])
     doc.h("The readiness screen, from the locked plan")
+    hide = bool(info.get("screen_counts_withheld"))
+    if hide:
+        doc.p("The checks that need outcomes excluded patients after this screen (see the time at risk check below), "
+              "so the screen's counts are over a larger cohort than the published tables. Beside the published "
+              f"counts, one could give a small count away by subtraction, so each is written {COUNT_NOT_SHOWN}. "
+              "The analysis cohort's own counts are in descriptives.csv and counts.csv.")
     for name, key in (("Ready", "ready"), ("Missing", "missing"), ("Deviations required", "deviations_required"),
                       ("Warnings", "warnings")):
         items = info["screen"].get(key, [])
         doc.p(f"{name} ({len(items)})" + ("" if items else ": none."))
-        doc.ul([f"{('[' + i['severity'] + '] ') if i['severity'] else ''}{i['analysis']}: {i['topic']}: {i['finding']}"
+        doc.ul([f"{('[' + i['severity'] + '] ') if i['severity'] else ''}{i['analysis']}: {i['topic']}: "
+                f"{without_count(i['finding']) if hide else i['finding']}"
                 + (f" Effect: {i['effect']}" if i["effect"] else "") for i in items])
     doc.h("Checks, with their verdicts")
     doc.table(["Stage", "Check", "Verdict", "Detail"], [[c["stage"], c["check"], c["verdict"], c["detail"]]
@@ -183,4 +203,4 @@ def build_report(info: dict, tables: dict[str, pd.DataFrame], gate_log: list[dic
     return doc
 
 
-__all__ = ["Doc", "build_report", "results_summary"]
+__all__ = ["Doc", "build_report", "results_summary", "without_count", "COUNT_NOT_SHOWN"]

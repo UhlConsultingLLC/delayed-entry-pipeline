@@ -350,7 +350,14 @@ def run(settings_path, work, out, *, clinical=None, genomic=None, mapping=None, 
     info = _report_info(settings, result, m, plan, data, r_info, checks, stamp, gate)
     info["files"] = {k: v for k, v in FILES.items() if (staging / k).exists() or k.startswith("run_report")
                      or k == OUTPUTS_MANIFEST}
-    doc = build_report(info, published, gate.log + [{"check": "security scan of every file to be published (IDs, "
+    screen_check = {"check": "the readiness screen's counts, over the screen's cohort, in this report",
+                    "verdict": "withheld" if info["screen_counts_withheld"] else "pass",
+                    "detail": "the checks that need outcomes excluded patients after the screen, so its counts could "
+                              "give a small count away beside the published ones; not shown"
+                              if info["screen_counts_withheld"] else
+                              "the run kept the screen's cohort whole, so they are the published cohort's counts"}
+    doc = build_report(info, published, gate.log + [screen_check,
+                                                    {"check": "security scan of every file to be published (IDs, "
                                                      "dates, row-level columns, small counts, file types)",
                                                      "verdict": "pass", "detail": "read back before copying"}],
                        res.notes + _limits(data, r_info))
@@ -421,6 +428,7 @@ def _report_info(settings, result, m, plan, data, r_info, checks, stamp, gate) -
         "seed": settings.read("uncertainty.seed"),
         "inputs": [{"file": Path(i["path"]).name, "sha256": i["sha256"]} for i in m["inputs"]],
         "profile": result.profile.to_dict(), "screen": plan["readiness_screen"], "checks": checks,
+        "screen_counts_withheld": data.excluded_after_screen > 0,
         "analyses": [a.to_dict() for a in data.analyses], "min_count": gate.min_count,
         "horizon": settings.read("time.horizon_years"), "interval_level": settings.read("uncertainty.interval_level"),
     }

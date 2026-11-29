@@ -61,12 +61,14 @@ def test_follow_up_ending_by_entry_excludes_at_the_rule_that_holds_the_time_chec
     assert check(data, "time at risk from the times themselves").verdict == APPLIED
     step = data.flow[data.flow["step"] == "entry_before_exit"].iloc[0]
     assert step["excluded"] == 1                                    # made-up data: an exact count is fine here
+    assert data.excluded_after_screen == 1                          # so the run report hides the screen's counts
 
 
 def test_nothing_to_exclude_by_the_times_passes():
     data = build_analysis(early_deaths(tables()), crc_settings(), bpc_profile())
     assert check(data, "time at risk from the times themselves").verdict == PASS
     assert data.cohort["in_analysis"].all()
+    assert data.excluded_after_screen == 0
 
 
 # ---- Survival after the entry event ----
