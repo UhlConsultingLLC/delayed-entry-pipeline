@@ -68,6 +68,12 @@ def is_true(v) -> bool:
     return False if v is None or pd.isna(v) else bool(v)
 
 
+def and_list(items: list[str]) -> str:
+    """Names joined as in a sentence: "A", "A and B", "A, B and C"."""
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def tau_verdict(row) -> str:
     """The note on a Kendall's tau row. With no interval (the estimator failed for the group, or gave no standard
     error) the row is neither flagged nor cleared: it says it wasn't assessed, and why when R said."""
@@ -459,17 +465,17 @@ class Results:
                 f"set reaches {size} patients (" + "; ".join(f"{g}: {when(d)}" for g, d in
                                                           zip(reached["group"], reached["t_star_days"])) + ").")
         if co:
-            text += (f" A death came at or before t* in {', '.join(co)}, so for {'it' if len(co) == 1 else 'them'} the "
+            text += (f" A death came at or before t* in {and_list(co)}, so for {'it' if len(co) == 1 else 'them'} the "
                      "curves conditional on surviving to t* are co-primary: the \"conditional on t*\" rows in bias.csv "
                      "are labeled against the same bars.")
         if none:
-            text += (f" No death came before t* in {', '.join(none)}, so their \"conditional on t*\" rows are described "
+            text += (f" No death came before t* in {and_list(none)}, so their \"conditional on t*\" rows are described "
                      f"(\"{no_death}\").")
         rest = [g for g in reached["group"] if g not in co and g not in none]
         if rest:
-            text += f" {', '.join(rest)} stay{'s' if len(rest) == 1 else ''} described, as in every other analysis."
+            text += f" {and_list(rest)} stay{'s' if len(rest) == 1 else ''} described, as in every other analysis."
         if never:
-            text += (f" The corrected risk set of {', '.join(never)} never reaches {size}, so there is no t* and "
+            text += (f" The corrected risk set of {and_list(never)} never reaches {size}, so there is no t* and "
                      f"{'its' if len(never) == 1 else 'their'} estimates are described throughout.")
         return text
 

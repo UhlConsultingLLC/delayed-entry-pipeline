@@ -355,7 +355,7 @@ def test_an_imputed_run_says_so_and_passes_the_gate(imputed_run):
     md = (base / "out" / "run_report.md").read_text(encoding="utf-8")
     assert "multiple imputation (3 imputations" in md and "Rubin's rules" in md
     # The engine that imputed is named; mice is listed only when it did.
-    assert "| Imputation | 3 imputations by chained equations, by the pipeline's own engine (R/impute.R) |" in md
+    assert "| Imputation | 3 imputations, with the pipeline's own chained-equations engine in R/impute.R |" in md
     r_row = next(line for line in md.splitlines() if line.startswith("| R |"))
     assert "mice" not in r_row
     assert any(g["check"].startswith("balance") for g in summary["gate"])

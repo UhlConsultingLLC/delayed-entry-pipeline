@@ -38,6 +38,14 @@ def test_the_stability_note_gives_each_t_star_to_the_month_and_which_conditional
     assert not any(str(n) in note for n in (7, 8, 9))           # how many deaths came before t* is never printed
 
 
+def test_several_groups_are_named_as_in_a_sentence():
+    st = pd.DataFrame({"group": ["A", "B", "C"], "t_star_days": [40.0, 50.0, 60.0], "co_primary": [False] * 3,
+                       "deaths_by_t_star": [0, 0, 0]})
+    bias = pd.DataFrame({"analysis": ["conditional on t*"] * 3, "group": ["A", "B", "C"],
+                         "label": [NO_DEATH_BEFORE_T_STAR] * 3})
+    assert "No death came before t* in A, B and C, so their" in stability_note(st, bias)
+
+
 def test_a_run_without_the_stability_table_has_no_stability_note():
     results = SimpleNamespace(has=lambda name: False)
     assert Results.stability_explained(results, pd.DataFrame()) is None

@@ -403,7 +403,7 @@ def imputation_engine(settings: Settings) -> str:
     """The imputation engine the settings' imputation model names, in words."""
     model = settings.read("missing_data.imputation_model") if settings.has("missing_data.imputation_model") else {}
     return "mice" if (model or {}).get("engine") == "mice" else \
-        "chained equations, by the pipeline's own engine (R/impute.R)"
+        "the pipeline's own chained-equations engine in R/impute.R"
 
 
 def _limits(data: AnalysisData, r_info: dict, published: dict[str, pd.DataFrame], settings: Settings) -> list[str]:
@@ -412,7 +412,7 @@ def _limits(data: AnalysisData, r_info: dict, published: dict[str, pd.DataFrame]
     if data.covariate_plan["missing_data_rule"] == "multiple imputation":
         m = r_info.get("adjusted", {}).get("model", {}).get("imputations")
         out.append(f"More eligible patients lacked an adjustment variable than the settings' complete-case share, so "
-                   f"every adjusted and weighted model used multiple imputation ({m} imputations, by "
+                   f"every adjusted and weighted model used multiple imputation ({m} imputations, with "
                    f"{imputation_engine(settings)}, as the settings' imputation model says). Hazard ratios are pooled "
                    "by Rubin's rules; each bootstrap resample was imputed once; other point estimates, and pass 3b's "
                    "balance, are averages across the imputations.")
@@ -485,7 +485,7 @@ def _report_info(settings, result, m, plan, data, r_info, checks, stamp, gate) -
         "settings_file": Path(m["settings"]["path"]).name, "settings_sha256": m["settings"]["sha256"],
         "plan_version": m["plan_version"], "locked_at": m["locked_at_utc"], "locked_by": m["locked_by"],
         "plan_files": plan_files, "plan_files_not_shown": private,
-        "imputation": (f"{settings.read('missing_data.imputations')} imputations by {imputation_engine(settings)}"
+        "imputation": (f"{settings.read('missing_data.imputations')} imputations, with {imputation_engine(settings)}"
                        if imputing else ""),
         "tool": f"delayed-entry-pipeline {__version__}", "run_at": stamp,
         "r_versions": versions, "resamples": settings.read("uncertainty.bootstrap_resamples"),
