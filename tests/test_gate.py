@@ -6,11 +6,12 @@ import random
 import pandas as pd
 import pytest
 
-from delayed_entry.gate import (NOT_SHOWN, SIZE_NOTE, CountSpec, Gate, GateError, Relation, balance_precision,
-                                binary_smd, check_outputs, count_values, disclosed, drawn_steps, group_key,
-                                hide_across, hide_survival_of_hidden_groups, pinned_small_cells, plain_ids,
-                                public_curves, publish_counts, publish_descriptives, publish_risk, risk_key,
-                                small_group_rule, withheld_curves)
+from delayed_entry.gate import (CURVE_NOTE, NO_CURVE_NOTE, NOT_SHOWN, POOLED_NOTE, SIZE_NOTE, CountSpec, Gate,
+                                GateError, Relation, balance_precision, binary_smd, check_outputs, count_values,
+                                disclosed, drawn_steps, group_key, hide_across, hide_pooled_rows_of_hidden_sizes,
+                                hide_survival_of_hidden_groups, hide_survival_off_published_curves,
+                                pinned_small_cells, plain_ids, public_curves, publish_counts, publish_descriptives,
+                                publish_risk, risk_key, sizes_of, small_group_rule, withheld_curves)
 
 G = Gate(11)
 NS = NOT_SHOWN
@@ -217,6 +218,45 @@ def test_survival_estimates_of_a_hidden_size_are_left_out():
     assert out["estimate"][1] == 20.1 and out["estimate"][2] == 0.8
 
 
+def test_a_survival_point_with_a_shown_size_can_pin_a_small_number_of_deaths():
+    """Made-up: a group of 37 shown in counts.csv, nobody censored before the first year's deaths. Survival at 1 year
+    of 0.945946 fits exactly one number of deaths, 2, a count the risk table and the withheld curve both hide."""
+    assert [d for d in range(0, 37) if abs((37 - d) / 37 - 0.945946) < 5e-7] == [2]
+
+
+def survival_rows():
+    return pd.DataFrame({
+        "analysis": ["primary", "primary", "primary", "primary", "S2", "primary"],
+        "pass": ["naive", "corrected", "naive", "naive", "naive", "naive"],
+        "quantity": ["survival at 1 years", "survival at 1 years", "survival at 1 years", "median, months",
+                     "survival at 1 years", "survival at 2 years"],
+        "group": ["Group A", "Group A", "Group B", "Group B", "Group A", "Ref"],
+        "estimate": [0.9, 0.85, 0.945946, 20.1, 0.9, None], "lower": None, "upper": None,
+        "note": ["", "", "", "", "", "fewer than 11 at risk"]})
+
+
+def test_survival_points_are_shown_only_on_the_primary_analysiss_published_curves():
+    out = hide_survival_off_published_curves(survival_rows(), {("naive", "Group A"), ("corrected", "Group A")})
+    assert list(out["estimate"][:2]) == [0.9, 0.85]                        # on a published curve: kept
+    assert pd.isna(out["estimate"][2]) and out["note"][2] == CURVE_NOTE     # its curve withheld
+    assert out["estimate"][3] == 20.1                                      # a median stays
+    assert pd.isna(out["estimate"][4]) and out["note"][4] == NO_CURVE_NOTE  # an analysis that draws no curves
+    assert out["note"][5] == "fewer than 11 at risk"                        # already blank: its note kept
+
+
+def test_the_pooled_rows_of_an_analysis_that_hides_a_size_are_left_out():
+    t = pd.DataFrame({"analysis": ["S2", "S2", "primary", "3a", "SA1"],
+                      "quantity": ["3-year RMST, months"] * 5,
+                      "group": [ALL, "Group A", ALL, ALL, ALL],
+                      "estimate": [20.5, 21.0, 22.0, 22.5, 19.0], "lower": None, "upper": None, "note": [""] * 5})
+    own = {"primary", "S2", "SA1"}
+    hidden = {"S2"}
+    out = hide_pooled_rows_of_hidden_sizes(t, {a for a in t["analysis"] if sizes_of(a, own) in hidden})
+    assert pd.isna(out["estimate"][0]) and out["note"][0] == POOLED_NOTE
+    assert list(out["estimate"][1:]) == [21.0, 22.0, 22.5, 19.0]
+    assert sizes_of("3a", own) == "primary" and sizes_of("conditional on t*", own) == "primary"
+
+
 # ---- 5. Balance statistics ----
 def test_the_smd_is_the_spread_of_shares_over_the_pooled_sd():
     assert binary_smd([10, 10], [100, 100]) == 0.0
@@ -286,6 +326,26 @@ def test_a_survival_estimate_for_a_hidden_size_is_caught(tmp_path):
     assert any("hides the group's size" in p for p in check_outputs(tmp_path, G, set(), set()))
     write(tmp_path, "estimates.csv", est.format(""))
     assert check_outputs(tmp_path, G, set(), set()) == []
+
+
+def test_a_survival_point_off_the_published_curves_is_caught(tmp_path):
+    write(tmp_path, "curves.csv", "pass,group,months,survival\nnaive,Group A,0,1\nnaive,Group A,10.5,0.9\n")
+    est = "analysis,pass,quantity,group,estimate,lower,upper,note\n{}\n"
+    write(tmp_path, "estimates.csv", est.format("primary,naive,survival at 1 years,Group A,0.9,,,"))
+    assert check_outputs(tmp_path, G, set(), set()) == []
+    for row in ("primary,naive,survival at 1 years,Group B,0.945946,,,", "S2,naive,survival at 1 years,Group A,0.9,,,"):
+        write(tmp_path, "estimates.csv", est.format(row))
+        assert any("its curve isn't published" in p for p in check_outputs(tmp_path, G, set(), set()))
+
+
+def test_a_pooled_estimate_in_an_analysis_that_hides_a_size_is_caught(tmp_path):
+    write(tmp_path, "counts.csv", "table,group,patients\nprimary,Group A,300\nS2,Group B,not shown\nS2,Group A,250\n")
+    head = "analysis,pass,quantity,group,estimate,lower,upper,note\n"
+    write(tmp_path, "estimates.csv", head + 'primary,naive,"median, months",All patients,20.1,,,\n')
+    write(tmp_path, "bias.csv", "analysis,quantity,group,estimate,lower,upper,resamples_missing,bar,label,note\n"
+                                "S2,rmst_diff,All patients,4.2,3.1,5.3,0,2,x,\n")
+    problems = check_outputs(tmp_path, G, set(), set())
+    assert problems == ["bias.csv: S2, All patients, rmst_diff is shown, but counts.csv hides a group's size in S2"]
 
 
 def test_a_gate_that_cant_be_made_safe_stops():

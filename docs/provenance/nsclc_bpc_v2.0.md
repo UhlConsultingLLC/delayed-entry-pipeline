@@ -61,8 +61,9 @@ Run on 2026-11-29 (UTC), before any outcome was read, with
 - **Each group rule's matches (section I):** every rule matches at least one call.
 - **Checked by eye, before any outcome was read** (counts from 1 to 10 shown as "<11"):
   - ALK, ROS1 and RET fusion descriptions: every one names a second gene, except ROS1's intragenic rows (both
-    spellings, which the rule excepts by exact text) and one "GENE-INTERGENIC" text in each of ALK, ROS1 and RET. Those
-    name no second gene, and the rules don't except them. Excepting them too would move no eligible patient
+    spellings, which the rule excepts by exact text) and the description "GENE-INTERGENIC" (ALK-INTERGENIC,
+    ROS1-INTERGENIC, RET-INTERGENIC), in fewer than 11 rows each. Those name no second gene, and the rules don't
+    except them. Excepting them too would move no eligible patient
     between groups (checked on the outcome-blind tables), so the rules stand as registered.
   - None of the eight drugs missing from the data guide's August 2022 list (capmatinib, tepotinib,
     selpercatinib, pralsetinib, larotrectinib, sotorasib, adagrasib, dacomitinib) appears in the regimen file.

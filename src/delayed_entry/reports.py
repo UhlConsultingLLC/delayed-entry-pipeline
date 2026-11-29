@@ -26,10 +26,12 @@ import pandas as pd
 from delayed_entry.analysis import RUN, AnalysisData, comparison, delays, flag_counts
 from delayed_entry.cohort import field_condition
 from delayed_entry.covariates import humanize
-from delayed_entry.gate import (NOT_SHOWN, CountSpec, Gate, GateError, Relation, add_note, balance_precision,
-                                binary_smd, count_values, descriptive_values, drawn_steps, hide_across,
-                                hide_survival_of_hidden_groups, public_curves, publish_counts, publish_descriptives,
-                                require_safe, risk_table, show, small_group_rule, withheld_curves)
+from delayed_entry.gate import (CURVE_NOTE, NO_CURVE_NOTE, NOT_SHOWN, POOLED_NOTE, CountSpec, Gate, GateError,
+                                Relation, add_note, balance_precision, binary_smd, count_values, descriptive_values,
+                                drawn_steps, hide_across, hide_pooled_rows_of_hidden_sizes,
+                                hide_survival_of_hidden_groups, hide_survival_off_published_curves, public_curves,
+                                publish_counts, publish_descriptives, require_safe, risk_table, show, sizes_of,
+                                small_group_rule, withheld_curves)
 from delayed_entry.privacy import public_flow, suppress_small_cells
 from delayed_entry.settings import Settings
 from delayed_entry.tables import FIELDS
@@ -265,13 +267,16 @@ class Results:
         return self._risk
 
     def curves(self) -> tuple[pd.DataFrame, dict]:
+        if hasattr(self, "_curves"):
+            return self._curves
         steps = drawn_steps(self.r("r_curves.parquet"), self.group_n(), max(self.years) * self.dpy, self.gate)
         withheld = withheld_curves(steps, self.risk(), self.years, self.dpy, self.gate)
         for g, why in withheld.items():
             self.notes.append(f"The curves of {g} are not published: their steps would give away {why}.")
         self.gate.record("curves: steps that would give away a hidden count", "pass" if not withheld else "withheld",
                          "; ".join(f"{g}: withheld" for g in withheld) or "every group's curves may be drawn")
-        return public_curves(steps, withheld, self.dpm), withheld
+        self._curves = (public_curves(steps, withheld, self.dpm), withheld)
+        return self._curves
 
     # ---- estimates ----
     def rmst_label(self) -> str:
@@ -361,6 +366,17 @@ class Results:
         hidden = int((out["note"] == "not shown: counts.csv hides this group's size, and this estimate could give it away").sum())
         self.gate.record("survival estimates that would pin a hidden group size", "pass",
                          f"{hidden} estimates left blank" if hidden else "none to hide")
+        curves, _ = self.curves()
+        out = hide_survival_off_published_curves(out, set(zip(curves["pass"], curves["group"])))
+        off = int(out["note"].isin([CURVE_NOTE, NO_CURVE_NOTE]).sum())
+        self.gate.record("survival at fixed times: points on curves that aren't published", "withheld" if off else "pass",
+                         f"{off} estimates left blank" if off else "every point is on a published curve")
+        if off:
+            self.notes.append("Survival at fixed times is shown only on the primary analysis's published curves: a "
+                              "point on a curve that isn't published could give away what its steps would (with the "
+                              f"group's size, a small number of deaths or of patients not yet entered); {off} "
+                              "estimates are left blank. Medians, RMST and the contrasts stay.")
+        out = self.hide_pooled(out, "estimates.csv")
         corrected = out["analysis"].isin(["primary", "3a", "3b"]) & out["pass"].astype(str).str.endswith("corrected")
         return self.flag_qi(out, corrected)
 
@@ -407,9 +423,30 @@ class Results:
         t["note"] = t["note"].fillna("") if "note" in t else ""
         t = t[["analysis", "quantity", "group", "estimate", "lower", "upper", "resamples_missing", "bar", "label", "note"]]
         t = small_group_rule(t, [self.patients_behind(a, grp) for a, grp in zip(t["analysis"], t["group"])], self.gate)
+        t = self.hide_pooled(t, "bias.csv")
         if self.imputing:
             t = add_note(t, t["analysis"].map(self.is_adjusted), self.averaged_note + "; each bootstrap resample imputed once")
         return self.flag_qi(t, t["analysis"].isin(["primary", "3a", "3b", "conditional on t*"]))
+
+    def hide_pooled(self, t: pd.DataFrame, name: str) -> pd.DataFrame:
+        """The All patients rows blanked in each analysis whose group sizes counts.csv partly hides, with the gate's
+        record (once for both tables) and a note."""
+        own = {a for a, _ in self.n}
+        hidden = {a for a, _ in self.hidden_sizes}
+        out = hide_pooled_rows_of_hidden_sizes(t, {a for a in t["analysis"].unique() if sizes_of(a, own) in hidden})
+        n = int((out["note"] == POOLED_NOTE).sum())
+        self._pooled_hidden = getattr(self, "_pooled_hidden", {}) | {name: n}
+        if len(self._pooled_hidden) == 2:
+            total = sum(self._pooled_hidden.values())
+            analyses = sorted(hidden)
+            self.gate.record("pooled estimates in analyses that hide a group's size", "withheld" if total else "pass",
+                             f"{total} All patients estimates left blank in {', '.join(analyses)}" if total
+                             else "no analysis hides a group's size" if not analyses else "none shown")
+            if total:
+                self.notes.append(f"The All patients estimates of {', '.join(analyses)} are not shown: each hides a "
+                                  "group's size in counts.csv, and the pooled estimates with the groups' own could give "
+                                  "it away.")
+        return out
 
     # ---- multiple imputation ----
     @property

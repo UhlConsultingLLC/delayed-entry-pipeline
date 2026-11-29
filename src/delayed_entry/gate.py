@@ -398,6 +398,49 @@ def hide_survival_of_hidden_groups(t: pd.DataFrame, hidden) -> pd.DataFrame:
     return t
 
 
+PRIMARY_ANALYSIS = "primary"
+ALL_PATIENTS = "All patients"
+CURVE_NOTE = "not shown: its curve isn't published, and a point on it could give away what the curve's steps would"
+NO_CURVE_NOTE = "not shown: this analysis draws no curves, and a point on its curve could give a count away"
+POOLED_NOTE = ("not shown: counts.csv hides a group's size in this analysis, and the pooled estimate with the "
+               "groups' own could give it away")
+
+
+def hide_survival_off_published_curves(t: pd.DataFrame, published: set[tuple[str, str]]) -> pd.DataFrame:
+    """Blank the survival estimates at fixed times everywhere except on the primary analysis's published curves
+    (`published`: its (pass, group) pairs in curves.csv). A point is the curve's value at that time, so where the
+    gate withholds a curve, the point can give away what its steps would: survival of (n - d)/n with the group's
+    size pins a small number of deaths, the drop in the number at risk then a small number censored, and the two
+    clocks' points together a small number not yet entered. The other analyses draw no curves, so none of their
+    points is published. Where a curve is published, its points add only their intervals."""
+    t = t.copy()
+    surv = t["quantity"].astype(str).str.startswith("survival at") & t["estimate"].notna()
+    prim = t["analysis"] == PRIMARY_ANALYSIS
+    on_curve = pd.Series([(p, g) in published for p, g in zip(t["pass"], t["group"])], index=t.index)
+    for rows, note in ((surv & prim & ~on_curve, CURVE_NOTE), (surv & ~prim, NO_CURVE_NOTE)):
+        t.loc[rows, ["estimate", "lower", "upper"]] = None
+        t.loc[rows, "note"] = note
+    return t
+
+
+def sizes_of(analysis: str, own: set[str]) -> str:
+    """The analysis whose group sizes counts.csv gives for `analysis`: its own when it has them (`own`), else the
+    primary analysis's (the adjusted and weighted passes, and the checks run on the primary cohort)."""
+    a = str(analysis).split()[0]
+    return a if a in own else PRIMARY_ANALYSIS
+
+
+def hide_pooled_rows_of_hidden_sizes(t: pd.DataFrame, analyses: set[str]) -> pd.DataFrame:
+    """Blank the All patients estimates of each analysis in `analyses`, those whose group sizes counts.csv partly
+    hides. The pooled survival, RMST and median are close to the groups' own mixed by their sizes, so with the
+    sizes shown and each group's estimates they can pin the hidden size."""
+    t = t.copy()
+    rows = t["analysis"].isin(analyses) & (t["group"] == ALL_PATIENTS) & t["estimate"].notna()
+    t.loc[rows, ["estimate", "lower", "upper"]] = None
+    t.loc[rows, "note"] = POOLED_NOTE
+    return t
+
+
 def add_note(t: pd.DataFrame, rows: pd.Series, note: str) -> pd.DataFrame:
     t = t.copy()
     old = t.loc[rows, "note"].fillna("")
@@ -502,11 +545,29 @@ def survival_of_hidden_sizes(counts: pd.DataFrame, est: pd.DataFrame, gate: Gate
             for r in shown.itertuples() if (r.analysis, r.group) in hidden]
 
 
+def survival_off_published_curves(curves: pd.DataFrame, est: pd.DataFrame) -> list[str]:
+    published = set(zip(curves["pass"].astype(str), curves["group"].astype(str)))
+    shown = est[est["quantity"].str.startswith("survival at") & (est["estimate"] != "")]
+    return [f"estimates.csv: {r.analysis}, {r.pass_}, {r.group}, {r.quantity} is shown, but its curve isn't published"
+            for r in shown.rename(columns={"pass": "pass_"}).itertuples()
+            if not (r.analysis == PRIMARY_ANALYSIS and (r.pass_, r.group) in published)]
+
+
+def pooled_rows_of_hidden_sizes(counts: pd.DataFrame, tables: dict[str, pd.DataFrame], gate: Gate) -> list[str]:
+    own = set(counts["table"])
+    hidden = {r.table for r in counts.itertuples() if r.patients in (NOT_SHOWN, gate.small_text)}
+    return [f"{name}: {r.analysis}, {ALL_PATIENTS}, {r.quantity} is shown, but counts.csv hides a group's size in "
+            f"{sizes_of(r.analysis, own)}" for name, t in tables.items()
+            for r in t[(t["group"] == ALL_PATIENTS) & (t["estimate"] != "")].itertuples()
+            if sizes_of(r.analysis, own) in hidden]
+
+
 def check_outputs(folder: Path, gate: Gate, ids: set[str], allowed_dates: set[str]) -> list[str]:
     """Every problem in a folder about to be published: a file that isn't a table, figure or report; an ID from
     the data (`ids`: each as a whole word); a row-level column; a date not in `allowed_dates` (the run's own and
     the plan's); a count column holding a small count; a curve drawn past a hidden number at risk; a survival
-    estimate for a hidden group size. Empty means it may be published."""
+    estimate for a hidden group size; a survival estimate at a fixed time off the primary analysis's published
+    curves; an All patients estimate in an analysis that hides a group's size. Empty means it may be published."""
     problems = []
     folder = Path(folder)
 
@@ -516,6 +577,10 @@ def check_outputs(folder: Path, gate: Gate, ids: set[str], allowed_dates: set[st
         problems += curves_past_hidden_counts(pd.read_csv(folder / "curves.csv"), read("risk_table.csv"), gate)
     if (folder / "counts.csv").exists() and (folder / "estimates.csv").exists():
         problems += survival_of_hidden_sizes(read("counts.csv"), read("estimates.csv"), gate)
+        problems += pooled_rows_of_hidden_sizes(read("counts.csv"), {n: read(n) for n in ("estimates.csv", "bias.csv")
+                                                                     if (folder / n).exists()}, gate)
+    if (folder / "curves.csv").exists() and (folder / "estimates.csv").exists():
+        problems += survival_off_published_curves(read("curves.csv"), read("estimates.csv"))
     id_pattern = None
     if ids:
         id_pattern = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
@@ -557,4 +622,6 @@ __all__ = ["Gate", "GateError", "Relation", "disclosed", "require_safe", "show",
            "publish_counts", "descriptive_values", "publish_descriptives", "hide_across", "risk_table",
            "publish_risk", "drawn_steps", "withheld_curves", "public_curves", "small_group_rule",
            "hide_survival_of_hidden_groups", "add_note", "binary_smd", "pinned_small_cells", "balance_precision",
-           "check_outputs", "plain_ids", "NOT_SHOWN", "SIZE_NOTE"]
+           "check_outputs", "plain_ids", "NOT_SHOWN", "SIZE_NOTE", "hide_survival_off_published_curves",
+           "hide_pooled_rows_of_hidden_sizes", "survival_off_published_curves", "pooled_rows_of_hidden_sizes", "sizes_of",
+           "CURVE_NOTE", "NO_CURVE_NOTE", "POOLED_NOTE"]

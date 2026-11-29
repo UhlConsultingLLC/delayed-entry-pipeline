@@ -422,11 +422,19 @@ It runs as part of step 8; it can't be skipped. Every table, the figure and the 
   descriptives are judged together);
 - a group's curves are withheld when their steps would give away a number at risk the risk table hides
   (`withheld`, with the reason in the run report);
-- survival estimates at fixed times are left out for a group whose size is hidden;
+- survival estimates at fixed times are left out for a group whose size is hidden, and everywhere except on
+  the primary analysis's published curves: a point on a curve that isn't published could give away what its
+  steps would (with the group's size, a small number of deaths or of patients not yet entered), and the other
+  analyses draw no curves (`withheld`, with the number left blank);
+- in an analysis whose group sizes counts.csv partly hides, the All patients estimates are left out too: mixed
+  with the groups' own by their sizes, they could pin the hidden size;
+- the run report's copy of the readiness screen shows no counts when the run excluded patients after the
+  screen, since they are over a larger cohort than the published counts;
 - balance before weighting is shown at the most decimals at which no small group-by-trait count can be
   rebuilt from published totals;
 - the security scan: no ID from the data, no row-level column, no date but the run's and the plan's, no small
-  count, and only tables, figures and reports.
+  count, no survival point off the published curves, no All patients estimate where a group's size is hidden,
+  and only tables, figures and reports.
 
 Only when every check passes are the files copied to the output folder. If one fails, the run stops with
 `not safe to publish`, names the problem, and the output folder is left untouched; the staged files stay in
@@ -545,3 +553,4 @@ Notes for one machine (its folders, its R library, where its data and its locked
 | 2026-11-17 | GENIE BPC panel sizes from a genomic_information file, by the optional settings choice `source.genie_bpc.panel_sizes`; the check after download judges the file against it; a center's BED file still stops the adapter; two messages in Part 5. |
 | 2026-11-28 | GENIE BPC (step 4): a column a release's documentation names but its file lacks is listed in the cohort's `raw_files.yml` under `absent` and read as blank, and a value a file spells differently from its documentation is listed in `cohort.yml` under `release_spellings` and read as documented; the check after download lists both as items to read, and still stops on any other. Found in NSCLC v2.0-public: `cpt_report_post_last_alive` is not in the panel test file, and one cigarette-use level is spelled "quit < 1 year". |
 | 2026-11-29 | The run report (step 10): when the checks that need outcomes exclude patients after the screen, the readiness screen's counts, which are over the screen's larger cohort, are written "[count not shown]", and the safety gate's list says so; beside the published counts they could give a small count away by subtraction. Found in the NSCLC run, where the time at risk check excluded patients the screen had kept. |
+| 2026-11-29 | The safety gate (step 9): survival estimates at fixed times are published only on the primary analysis's published curves, and the All patients estimates are left out of any analysis whose group sizes counts.csv partly hides; the security scan checks both. Found by the review of the NSCLC run: a group of shown size whose survival at 1 year is an exact fraction of it gave away a small number of deaths, and pooled estimates could pin a hidden group size. |
